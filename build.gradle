@@ -12,7 +12,7 @@ repositories {
 }
 
 loom {
-	splitEnvironmentSourceSets()
+	...
 
 	mods {
 		"potatocats-duel-mod" {
