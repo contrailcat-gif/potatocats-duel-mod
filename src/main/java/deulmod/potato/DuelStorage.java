@@ -103,7 +103,6 @@ public class DuelStorage {
         return ELO.computeIfAbsent(uuid, k -> 1000);
     }
 
-    // --- Crash-Safe Inventory Backup to Disk ---
     public static boolean hasDiskBackup(UUID uuid) {
         return dataDir != null && Files.exists(dataDir.resolve("backups").resolve(uuid + ".nbt"));
     }
@@ -170,9 +169,21 @@ public class DuelStorage {
         }
     }
 
-    // --- Kits & Per-Player Layouts ---
     public static void saveKit(String kitName, ServerPlayer player) throws Exception {
-        writeItemsToNbt(dataDir.resolve("kits").resolve(kitName.toLowerCase() + ".nbt"), player);
+        CompoundTag root = new CompoundTag();
+        ListTag items = new ListTag();
+        for (int i = 0; i < player.getInventory().getContainerSize(); i++) {
+            ItemStack stack = player.getInventory().getItem(i);
+            if (!stack.isEmpty()) {
+                CompoundTag entry = new CompoundTag();
+                entry.putByte("Slot", (byte) i);
+                ItemStack.CODEC.encodeStart(player.registryAccess().createSerializationContext(NbtOps.INSTANCE), stack)
+                    .result().ifPresent(tag -> entry.put("Item", tag));
+                items.add(entry);
+            }
+        }
+        root.put("Items", items);
+        NbtIo.writeCompressed(root, dataDir.resolve("kits").resolve(kitName.toLowerCase() + ".nbt"));
     }
 
     public static void savePlayerKitLayout(UUID uuid, String kitName, ItemStack[] slots) throws Exception {
@@ -202,28 +213,12 @@ public class DuelStorage {
         } catch (Exception ignored) {}
     }
 
-    private static void writeItemsToNbt(Path target, ServerPlayer player) throws Exception {
-        CompoundTag root = new CompoundTag();
-        ListTag items = new ListTag();
-        for (int i = 0; i < player.getInventory().getContainerSize(); i++) {
-            ItemStack stack = player.getInventory().getItem(i);
-            if (!stack.isEmpty()) {
-                CompoundTag entry = new CompoundTag();
-                entry.putByte("Slot", (byte) i);
-                ItemStack.CODEC.encodeStart(player.registryAccess().createSerializationContext(NbtOps.INSTANCE), stack)
-                    .result().ifPresent(tag -> entry.put("Item", tag));
-                items.add(entry);
-            }
-        }
-        root.put("Items", items);
-        NbtIo.writeCompressed(root, target);
-    }
-
     public static ItemStack[] readKitItems(String kitName, UUID playerUuid, MinecraftServer server) {
+        ItemStack[] result = new ItemStack[45];
+        Arrays.fill(result, ItemStack.EMPTY);
+
+        Path customFile = playerUuid != null ? dataDir.resolve("player_kits").resolve(playerUuid.toString()).resolve(kitName.toLowerCase() + ".nbt") : null;
 Use code with caution.
-ItemStack[] result = new ItemStack[41];
-Arrays.fill(result, ItemStack.EMPTY);
-Path customFile = playerUuid != null ? dataDir.resolve("player_kits").resolve(playerUuid.toString()).resolve(kitName.toLowerCase() + ".nbt") : null;
 Path defaultFile = dataDir.resolve("kits").resolve(kitName.toLowerCase() + ".nbt");
 Path chosen = (customFile != null && Files.exists(customFile)) ? customFile : defaultFile;
 if (!Files.exists(chosen)) return result;
@@ -261,7 +256,6 @@ stream.filter(p -> p.toString().endsWith(".nbt"))
 } catch (Exception ignored) {}
 return kits;
 }
-// --- Paste Structure Schematic (.nbt) & Auto-Configure Arena ---
 public static String pasteArenaSchematic(ServerPlayer admin, String arenaName, String fileName) {
 String cleanName = fileName.endsWith(".nbt") ? fileName : fileName + ".nbt";
 Path schemPath = dataDir.resolve("schematics").resolve(cleanName);
@@ -280,7 +274,6 @@ BlockPos maxCorner = origin.offset(Math.max(0, size.getX() - 1), Math.max(0, siz
 ArenaData arena = ARENAS.computeIfAbsent(arenaName, k -> new ArenaData());
 arena.bound1 = new BlockCoord(origin.getX(), origin.getY(), origin.getZ());
 arena.bound2 = new BlockCoord(maxCorner.getX(), maxCorner.getY(), maxCorner.getZ());
-// Auto-detect Redstone Block (Spawn 1) and Lapis Block (Spawn 2) markers inside pasted schematic
 String dim = level.dimension().identifier().toString();
 for (int x = origin.getX(); x <= maxCorner.getX(); x++) {
 for (int y = origin.getY(); y <= maxCorner.getY(); y++) {
@@ -306,7 +299,7 @@ return "§cError pasting schematic: " + e.getMessage();
 
 ---
 
-#### 3. `src/main/java/deulmod/potato/DuelManager.java`
+#### 3. Replace `src/main/java/deulmod/potato/DuelManager.java`
 ```java
 package deulmod.potato;
 
@@ -443,7 +436,6 @@ public class DuelManager {
         DuelStorage.ArenaData arena = DuelStorage.ARENAS.get(chosenArena);
         Map<BlockPos, BlockState> snapshot = captureArenaSnapshot(server, arena);
 
-        // Save inventories to disk before touching anything
         DuelStorage.saveInventoryBackup(p1);
         DuelStorage.saveInventoryBackup(p2);
 
@@ -531,7 +523,7 @@ public class DuelManager {
             for (int y = minY; y <= maxY; y++) {
                 for (int z = minZ; z <= maxZ; z++) {
                     BlockPos pos = new BlockPos(x, y, z);
-snapshot.put(pos, level.getBlockState(pos));
+                    snapshot.put(pos, level.getBlockState(pos));
 }
 }
 }
@@ -576,124 +568,49 @@ player.teleportTo(level, pos.x(), pos.y(), pos.z(), Set.of(), pos.yaw(), pos.pit
 
 ---
 
-#### 4. `src/main/java/deulmod/potato/DuelGui.java` *(Create this new file)*
+#### 4. Check `src/main/java/deulmod/potato/DuelCommands.java`
+Make sure the bottom of `DuelCommands.java` ends cleanly (it was split across two code blocks in my previous reply):
 ```java
-package deulmod.potato;
-
-import net.minecraft.core.component.DataComponents;
-import net.minecraft.network.chat.Component;
-import net.minecraft.server.level.ServerPlayer;
-import net.minecraft.world.SimpleContainer;
-import net.minecraft.world.SimpleMenuProvider;
-import net.minecraft.world.entity.player.Inventory;
-import net.minecraft.world.entity.player.Player;
-import net.minecraft.world.inventory.ChestMenu;
-import net.minecraft.world.inventory.ClickType;
-import net.minecraft.world.inventory.MenuType;
-import net.minecraft.world.item.ItemStack;
-import net.minecraft.world.item.Items;
-
-import java.util.List;
-
-public class DuelGui {
-
-    public static void openMainMenu(ServerPlayer player) {
-        SimpleContainer container = new SimpleContainer(27);
-        List<String> kits = DuelStorage.listKits();
-
-        for (int i = 0; i < kits.size() && i < 9; i++) {
-            String kit = kits.get(i);
-            ItemStack rankedIcon = new ItemStack(Items.NETHERITE_SWORD);
-            rankedIcon.set(DataComponents.CUSTOM_NAME, Component.literal("§6§lRanked: §e" + kit));
-            container.setItem(i, rankedIcon);
-
-            ItemStack unrankedIcon = new ItemStack(Items.DIAMOND_SWORD);
-            unrankedIcon.set(DataComponents.CUSTOM_NAME, Component.literal("§b§lUnranked: §f" + kit));
-            container.setItem(i + 9, unrankedIcon);
-
-            ItemStack editIcon = new ItemStack(Items.ANVIL);
-            editIcon.set(DataComponents.CUSTOM_NAME, Component.literal("§aEdit Kit Layout: §e" + kit));
-            container.setItem(i + 18, editIcon);
-        }
-
-        player.openMenu(new SimpleMenuProvider((syncId, playerInv, p) -> new ChestMenu(MenuType.GENERIC_9x3, syncId, playerInv, container, 3) {
-            @Override
-            public void clicked(int slotId, int button, ClickType clickType, Player clicker) {
-                if (slotId >= 0 && slotId < 27 && clicker instanceof ServerPlayer sp) {
-                    int col = slotId % 9;
-                    if (col < kits.size()) {
-                        String chosenKit = kits.get(col);
-                        sp.closeContainer();
-                        if (slotId < 9) {
-                            DuelManager.joinQueue(sp, chosenKit, true);
-                        } else if (slotId < 18) {
-                            DuelManager.joinQueue(sp, chosenKit, false);
-                        } else {
-                            openKitEditor(sp, chosenKit);
-                        }
-                    }
-                }
-            }
-
-            @Override
-            public ItemStack quickMoveStack(Player p, int index) {
-                return ItemStack.EMPTY;
-            }
-        }, Component.literal("§8§lDuel Menu §7(Ranked / Unranked / Edit)")));
-    }
-
-    public static void openKitEditor(ServerPlayer player, String kitName) {
-        if (DuelManager.isInDuel(player.getUUID())) {
-            player.sendSystemMessage(Component.literal("§cYou cannot edit kits during a duel!"));
-            return;
-        }
-
-        // Save player's real inventory before loading kit items into their inventory to rearrange
-        DuelStorage.saveInventoryBackup(player);
-        DuelStorage.loadKit(kitName, player);
-
-        SimpleContainer bar = new SimpleContainer(9);
-        ItemStack saveBtn = new ItemStack(Items.LIME_CONCRETE);
-        saveBtn.set(DataComponents.CUSTOM_NAME, Component.literal("§a§lSAVE KIT LAYOUT"));
-        bar.setItem(3, saveBtn);
-
-        ItemStack resetBtn = new ItemStack(Items.RED_CONCRETE);
-        resetBtn.set(DataComponents.CUSTOM_NAME, Component.literal("§c§lRESET TO DEFAULT"));
-        bar.setItem(5, resetBtn);
-
-        player.openMenu(new SimpleMenuProvider((syncId, playerInv, p) -> new ChestMenu(MenuType.GENERIC_9x1, syncId, playerInv, bar, 1) {
-            @Override
-            public void clicked(int slotId, int button, ClickType clickType, Player clicker) {
-                if (slotId >= 0 && slotId < 9 && clicker instanceof ServerPlayer sp) {
-                    if (slotId == 3) {
-                        ItemStack[] arranged = new ItemStack[41];
-                        for (int i = 0; i < arranged.length && i < sp.getInventory().getContainerSize(); i++) {
-                            arranged[i] = sp.getInventory().getItem(i).copy();
-                        }
-                        try {
-                            DuelStorage.savePlayerKitLayout(sp.getUUID(), kitName, arranged);
-                            sp.sendSystemMessage(Component.literal("§aSaved your custom layout for kit §b" + kitName + "§a!"));
-                        } catch (Exception e) {
-                            sp.sendSystemMessage(Component.literal("§cFailed to save layout: " + e.getMessage()));
-                        }
-                        sp.closeContainer();
-                    } else if (slotId == 5) {
-                        DuelStorage.deletePlayerKitLayout(sp.getUUID(), kitName);
-                        sp.sendSystemMessage(Component.literal("§eReset kit §b" + kitName + " §eto server default."));
-                        sp.closeContainer();
-                    }
-                    return;
-                }
-                super.clicked(slotId, button, clickType, clicker);
-            }
-
-            @Override
-            public void removed(Player p) {
-                super.removed(p);
-                if (p instanceof ServerPlayer sp) {
-                    DuelStorage.restoreInventoryBackup(sp);
-                }
-            }
-        }, Component.literal("§8Arrange Inventory -> Click Save")));
+                                if (spawn == 1) arena.pos1 = pos;
+                                else arena.pos2 = pos;
+                                DuelStorage.save(p.level().getServer());
+                                p.sendSystemMessage(Component.literal("§aSet spawn #" + spawn + " for arena §e" + name + "§a."));
+                                return 1;
+                            })
+                        )
+                    )
+                )
+                .then(Commands.literal("setbound")
+                    .then(Commands.argument("name", StringArgumentType.word())
+                        .then(Commands.argument("corner", IntegerArgumentType.integer(1, 2))
+                            .executes(ctx -> {
+                                ServerPlayer p = ctx.getSource().getPlayerOrException();
+                                String name = StringArgumentType.getString(ctx, "name");
+                                int corner = IntegerArgumentType.getInteger(ctx, "corner");
+                                DuelStorage.ArenaData arena = DuelStorage.ARENAS.computeIfAbsent(name, k -> new DuelStorage.ArenaData());
+                                DuelStorage.BlockCoord coord = new DuelStorage.BlockCoord(p.getBlockX(), p.getBlockY(), p.getBlockZ());
+                                if (corner == 1) arena.bound1 = coord;
+                                else arena.bound2 = coord;
+                                DuelStorage.save(p.level().getServer());
+                                p.sendSystemMessage(Component.literal("§aSet arena §e" + name + " §abound corner #" + corner + " at §b" + coord.x() + ", " + coord.y() + ", " + coord.z()));
+                                return 1;
+                            })
+                        )
+                    )
+                )
+                .then(Commands.literal("setlobby")
+                    .executes(ctx -> {
+                        ServerPlayer p = ctx.getSource().getPlayerOrException();
+                        DuelStorage.LOBBY_SPAWN = new DuelStorage.SpawnPos(
+                            p.level().dimension().identifier().toString(),
+                            p.getX(), p.getY(), p.getZ(), p.getYRot(), p.getXRot()
+                        );
+                        DuelStorage.save(p.level().getServer());
+                        p.sendSystemMessage(Component.literal("§aSet duel return lobby spawn."));
+                        return 1;
+                    })
+                )
+            )
+        );
     }
 }
