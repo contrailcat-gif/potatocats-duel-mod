@@ -299,7 +299,9 @@ return "§cError pasting schematic: " + e.getMessage();
 
 ---
 
-#### 3. Replace `src/main/java/deulmod/potato/DuelManager.java`
+### 2. Replace `src/main/java/deulmod/potato/DuelManager.java`
+Open `src/main/java/deulmod/potato/DuelManager.java` on GitHub -> click **Pencil (Edit)** -> press **`Ctrl + A`** -> **`Delete`** -> paste this exact block -> click **Commit changes**:
+
 ```java
 package deulmod.potato;
 
@@ -520,10 +522,10 @@ public class DuelManager {
         int maxZ = Math.max(arena.bound1.z(), arena.bound2.z());
 
         for (int x = minX; x <= maxX; x++) {
-            for (int y = minY; y <= maxY; y++) {
-                for (int z = minZ; z <= maxZ; z++) {
-                    BlockPos pos = new BlockPos(x, y, z);
-                    snapshot.put(pos, level.getBlockState(pos));
+for (int y = minY; y <= maxY; y++) {
+for (int z = minZ; z <= maxZ; z++) {
+BlockPos pos = new BlockPos(x, y, z);
+snapshot.put(pos, level.getBlockState(pos));
 }
 }
 }
@@ -566,51 +568,8 @@ player.teleportTo(level, pos.x(), pos.y(), pos.z(), Set.of(), pos.yaw(), pos.pit
 }
 }
 
----
+Once those two files are saved, check the **Actions** tab on GitHub—if it hits any `26.2` compile error, paste the red error lines here!
 
-#### 4. Check `src/main/java/deulmod/potato/DuelCommands.java`
-Make sure the bottom of `DuelCommands.java` ends cleanly (it was split across two code blocks in my previous reply):
-```java
-                                if (spawn == 1) arena.pos1 = pos;
-                                else arena.pos2 = pos;
-                                DuelStorage.save(p.level().getServer());
-                                p.sendSystemMessage(Component.literal("§aSet spawn #" + spawn + " for arena §e" + name + "§a."));
-                                return 1;
-                            })
-                        )
-                    )
-                )
-                .then(Commands.literal("setbound")
-                    .then(Commands.argument("name", StringArgumentType.word())
-                        .then(Commands.argument("corner", IntegerArgumentType.integer(1, 2))
-                            .executes(ctx -> {
-                                ServerPlayer p = ctx.getSource().getPlayerOrException();
-                                String name = StringArgumentType.getString(ctx, "name");
-                                int corner = IntegerArgumentType.getInteger(ctx, "corner");
-                                DuelStorage.ArenaData arena = DuelStorage.ARENAS.computeIfAbsent(name, k -> new DuelStorage.ArenaData());
-                                DuelStorage.BlockCoord coord = new DuelStorage.BlockCoord(p.getBlockX(), p.getBlockY(), p.getBlockZ());
-                                if (corner == 1) arena.bound1 = coord;
-                                else arena.bound2 = coord;
-                                DuelStorage.save(p.level().getServer());
-                                p.sendSystemMessage(Component.literal("§aSet arena §e" + name + " §abound corner #" + corner + " at §b" + coord.x() + ", " + coord.y() + ", " + coord.z()));
-                                return 1;
-                            })
-                        )
-                    )
-                )
-                .then(Commands.literal("setlobby")
-                    .executes(ctx -> {
-                        ServerPlayer p = ctx.getSource().getPlayerOrException();
-                        DuelStorage.LOBBY_SPAWN = new DuelStorage.SpawnPos(
-                            p.level().dimension().identifier().toString(),
-                            p.getX(), p.getY(), p.getZ(), p.getYRot(), p.getXRot()
-                        );
-                        DuelStorage.save(p.level().getServer());
-                        p.sendSystemMessage(Component.literal("§aSet duel return lobby spawn."));
-                        return 1;
-                    })
-                )
-            )
-        );
-    }
-}
+<FollowUp>
+After committing **`DuelStorage.java`** and **`DuelManager.java`**, check the **Actions** tab and let me know if the build turns **green** or shows a **red error**!
+</FollowUp>
