@@ -1,3 +1,4 @@
+java
 package deulmod.potato;
 
 import com.mojang.brigadier.CommandDispatcher;
@@ -14,6 +15,24 @@ import java.util.*;
 public class DuelCommands {
     public static void register(CommandDispatcher<CommandSourceStack> dispatcher) {
         dispatcher.register(Commands.literal("duel")
+            .executes(ctx -> {
+                DuelGui.openMainMenu(ctx.getSource().getPlayerOrException());
+                return 1;
+            })
+            .then(Commands.literal("gui")
+                .executes(ctx -> {
+                    DuelGui.openMainMenu(ctx.getSource().getPlayerOrException());
+                    return 1;
+                })
+            )
+            .then(Commands.literal("kitedit")
+                .then(Commands.argument("kit", StringArgumentType.word())
+                    .executes(ctx -> {
+                        DuelGui.openKitEditor(ctx.getSource().getPlayerOrException(), StringArgumentType.getString(ctx, "kit"));
+                        return 1;
+                    })
+                )
+            )
             .then(Commands.argument("target", EntityArgument.player())
                 .executes(ctx -> {
                     ServerPlayer sender = ctx.getSource().getPlayerOrException();
@@ -111,6 +130,19 @@ public class DuelCommands {
                         })
                     )
                 )
+                .then(Commands.literal("pastearena")
+                    .then(Commands.argument("arenaName", StringArgumentType.word())
+                        .then(Commands.argument("schematicFile", StringArgumentType.word())
+                            .executes(ctx -> {
+                                ServerPlayer p = ctx.getSource().getPlayerOrException();
+                                String arenaName = StringArgumentType.getString(ctx, "arenaName");
+                                String file = StringArgumentType.getString(ctx, "schematicFile");
+                                p.sendSystemMessage(Component.literal(DuelStorage.pasteArenaSchematic(p, arenaName, file)));
+                                return 1;
+                            })
+                        )
+                    )
+                )
                 .then(Commands.literal("setarena")
                     .then(Commands.argument("name", StringArgumentType.word())
                         .then(Commands.argument("spawn", IntegerArgumentType.integer(1, 2))
@@ -132,19 +164,52 @@ public class DuelCommands {
                         )
                     )
                 )
-                .then(Commands.literal("setlobby")
-                    .executes(ctx -> {
-                        ServerPlayer p = ctx.getSource().getPlayerOrException();
-                        DuelStorage.LOBBY_SPAWN = new DuelStorage.SpawnPos(
-                            p.level().dimension().identifier().toString(),
-                            p.getX(), p.getY(), p.getZ(), p.getYRot(), p.getXRot()
-                        );
-                        DuelStorage.save(p.level().getServer());
-                        p.sendSystemMessage(Component.literal("§aSet duel return lobby spawn."));
-                        return 1;
-                    })
-                )
-            )
-        );
-    }
+                .then(Commands.literal("setbound")
+                    .then(Commands.argument("name", StringArgumentType.word())
+                        .then(Commands.argument("corner", IntegerArgumentType.integer(1, 2))
+                            .executes(ctx -> {
+                                ServerPlayer p = ctx.getSource().getPlayerOrException();
+                                String name = StringArgumentType.getString(ctx, "name");
+                                int corner = IntegerArgumentType.getInteger(ctx, "corner");
+                                DuelStorage.ArenaData arena = DuelStorage.ARENAS.computeIfAbsent(name, k -> new DuelStorage.ArenaData());
+                                DuelStorage.BlockCoord coord = new DuelStorage.BlockCoord(p.getBlockX(), p.getBlockY(), p.getBlockZ());
+                                if (corner == 1) arena.bound1 = coord;
+                                else arena.bound2 = coord;
+                                DuelStorage.save(p.level().getServer());
+Use code with caution.
+p.sendSystemMessage(Component.literal("§aSet arena §e" + name + " §abound corner #" + corner + " at §b" + coord.x() + ", " + coord.y() + ", " + coord.z()));
+return 1;
+})
+)
+)
+)
+.then(Commands.literal("setlobby")
+.executes(ctx -> {
+ServerPlayer p = ctx.getSource().getPlayerOrException();
+DuelStorage.LOBBY_SPAWN = new DuelStorage.SpawnPos(
+p.level().dimension().identifier().toString(),
+p.getX(), p.getY(), p.getZ(), p.getYRot(), p.getXRot()
+);
+DuelStorage.save(p.level().getServer());
+p.sendSystemMessage(Component.literal("§aSet duel return lobby spawn."));
+return 1;
+})
+)
+)
+);
 }
+}
+
+---
+
+### How to Use the New Features In-Game
+1. **Paste an Arena Schematic:**
+   * Save your arena using a Minecraft **Structure Block** (or WorldEdit `.nbt` export)—optionally place one **Redstone Block** where Player 1 spawns and one **Lapis Block** where Player 2 spawns.
+   * Upload that `.nbt` file into `world/pvpduel/schematics/` on PebbleHost (e.g., `crystal_arena.nbt`).
+   * Stand where you want the corner of the arena pasted and run `/duel admin pastearena arena1 crystal_arena`.
+2. **Open the Duel GUI & Kit Editor:**
+   * Run `/duel` (or `/duel gui`) to open the clickable chest menu to queue **Ranked**, **Unranked**, or click the **Anvil** to arrange your personal kit layout and save it!
+
+<FollowUp>
+Once you commit those files on GitHub, check the **Actions** tab and let me know if it builds with a **green checkmark** or if any line needs a quick adjustment!
+</FollowUp>
