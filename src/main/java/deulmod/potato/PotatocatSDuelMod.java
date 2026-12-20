@@ -17,13 +17,21 @@ public class PotatocatSDuelMod implements ModInitializer {
     public void onInitialize() {
         ServerLifecycleEvents.SERVER_STARTED.register(server -> {
             DuelStorage.load(server);
-            LOGGER.info("Potatocat's Duel Mod loaded for Minecraft 26.2!");
+            LOGGER.info("Potatocat's Duel Mod loaded with GUIs, Kit Editor & Schematic Arenas!");
         });
 
         ServerLifecycleEvents.SERVER_STOPPING.register(DuelStorage::save);
 
         CommandRegistrationCallback.EVENT.register((dispatcher, registryAccess, environment) -> {
             DuelCommands.register(dispatcher);
+        });
+
+        // Restore player inventory on join if a previous session crashed mid-duel
+        ServerPlayConnectionEvents.JOIN.register((handler, sender, server) -> {
+            ServerPlayer player = handler.getPlayer();
+            if (DuelStorage.hasDiskBackup(player.getUUID())) {
+                DuelManager.restorePlayerState(player);
+            }
         });
 
         ServerLivingEntityEvents.ALLOW_DAMAGE.register((entity, source, amount) -> {
@@ -45,3 +53,5 @@ public class PotatocatSDuelMod implements ModInitializer {
         });
     }
 }
+
+
