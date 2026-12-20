@@ -1,11 +1,18 @@
 java
 package deulmod.potato;
 
-import com.google.gson.*;
+import com.google.gson.Gson;
+import com.google.gson.GsonBuilder;
+import com.google.gson.JsonObject;
+import com.google.gson.JsonParser;
 import net.minecraft.core.BlockPos;
 import net.minecraft.core.Vec3i;
 import net.minecraft.core.registries.Registries;
-import net.minecraft.nbt.*;
+import net.minecraft.nbt.CompoundTag;
+import net.minecraft.nbt.ListTag;
+import net.minecraft.nbt.NbtAccounter;
+import net.minecraft.nbt.NbtIo;
+import net.minecraft.nbt.NbtOps;
 import net.minecraft.resources.Identifier;
 import net.minecraft.resources.ResourceKey;
 import net.minecraft.server.MinecraftServer;
@@ -20,8 +27,14 @@ import net.minecraft.world.level.levelgen.structure.templatesystem.StructurePlac
 import net.minecraft.world.level.levelgen.structure.templatesystem.StructureTemplate;
 import net.minecraft.world.level.storage.LevelResource;
 
-import java.nio.file.*;
-import java.util.*;
+import java.nio.file.Files;
+import java.nio.file.Path;
+import java.util.ArrayList;
+import java.util.Arrays;
+import java.util.HashMap;
+import java.util.List;
+import java.util.Map;
+import java.util.UUID;
 
 public class DuelStorage {
     private static final Gson GSON = new GsonBuilder().setPrettyPrinting().create();
@@ -209,16 +222,14 @@ public class DuelStorage {
 
     public static void deletePlayerKitLayout(UUID uuid, String kitName) {
         try {
-            Files.deleteIfExists(dataDir.resolve("player_kits").resolve(uuid.toString()).resolve(kitName.toLowerCase() + ".nbt"));
-        } catch (Exception ignored) {}
-    }
-
-    public static ItemStack[] readKitItems(String kitName, UUID playerUuid, MinecraftServer server) {
-        ItemStack[] result = new ItemStack[45];
-        Arrays.fill(result, ItemStack.EMPTY);
-
-        Path customFile = playerUuid != null ? dataDir.resolve("player_kits").resolve(playerUuid.toString()).resolve(kitName.toLowerCase() + ".nbt") : null;
 Use code with caution.
+Files.deleteIfExists(dataDir.resolve("player_kits").resolve(uuid.toString()).resolve(kitName.toLowerCase() + ".nbt"));
+} catch (Exception ignored) {}
+}
+public static ItemStack[] readKitItems(String kitName, UUID playerUuid, MinecraftServer server) {
+ItemStack[] result = new ItemStack[45];
+Arrays.fill(result, ItemStack.EMPTY);
+Path customFile = playerUuid != null ? dataDir.resolve("player_kits").resolve(playerUuid.toString()).resolve(kitName.toLowerCase() + ".nbt") : null;
 Path defaultFile = dataDir.resolve("kits").resolve(kitName.toLowerCase() + ".nbt");
 Path chosen = (customFile != null && Files.exists(customFile)) ? customFile : defaultFile;
 if (!Files.exists(chosen)) return result;
@@ -240,7 +251,7 @@ PotatocatSDuelMod.LOGGER.error("Failed to read kit " + kitName, e);
 return result;
 }
 public static boolean loadKit(String kitName, ServerPlayer player) {
-var items = readKitItems(kitName, player.getUUID(), player.level().getServer());
+ItemStack[] items = readKitItems(kitName, player.getUUID(), player.level().getServer());
 player.getInventory().clearContent();
 for (int i = 0; i < items.length && i < player.getInventory().getContainerSize(); i++) {
 player.getInventory().setItem(i, items[i].copy());
@@ -260,7 +271,7 @@ public static String pasteArenaSchematic(ServerPlayer admin, String arenaName, S
 String cleanName = fileName.endsWith(".nbt") ? fileName : fileName + ".nbt";
 Path schemPath = dataDir.resolve("schematics").resolve(cleanName);
 if (!Files.exists(schemPath)) {
-return "§cSchematic not found! Put §e" + cleanName + " §cinside §bworld/pvpduel/schematics/";
+return "Schematic not found! Put " + cleanName + " inside world/pvpduel/schematics/";
 }
 try {
 CompoundTag nbt = NbtIo.readCompressed(schemPath, NbtAccounter.unlimitedHeap());
@@ -288,21 +299,15 @@ arena.pos2 = new SpawnPos(dim, x + 0.5, y + 1.0, z + 0.5, 180f, 0f);
 }
 }
 save(level.getServer());
-return "§aPasted schematic §b" + cleanName + " §aand set arena §e" + arenaName +
-" §abounds! " + (arena.pos1 != null && arena.pos2 != null ? "§a(Auto-detected both spawns!)" : "§eNow set spawns with /duel admin setarena " + arenaName + " 1 & 2.");
+return "Pasted schematic " + cleanName + " and set arena " + arenaName + " bounds!";
 } catch (Exception e) {
 PotatocatSDuelMod.LOGGER.error("Failed to paste schematic", e);
-return "§cError pasting schematic: " + e.getMessage();
+return "Error pasting schematic: " + e.getMessage();
 }
 }
 }
 
----
-
-### 2. Replace `src/main/java/deulmod/potato/DuelManager.java`
-1. Open `src/main/java/deulmod/potato/DuelManager.java` on GitHub and click the **Pencil (Edit)** icon.
-2. Press **`Ctrl + A`** -> **Delete** so it is completely blank, paste this exact code, and click **Commit changes**:
-
+#### File 2: Save as `DuelManager.java`
 ```java
 package deulmod.potato;
 
@@ -320,7 +325,10 @@ import net.minecraft.world.level.block.Block;
 import net.minecraft.world.level.block.state.BlockState;
 import net.minecraft.world.phys.AABB;
 
-import java.util.*;
+import java.util.HashMap;
+import java.util.Map;
+import java.util.Set;
+import java.util.UUID;
 
 public class DuelManager {
     public record PendingInvite(UUID challenger, String kit, boolean ranked, long expiresAt) {}
@@ -365,29 +373,28 @@ public class DuelManager {
     public static void sendInvite(ServerPlayer from, ServerPlayer to, String kit, boolean ranked) {
         lastServer = from.level().getServer();
         if (from.getUUID().equals(to.getUUID())) {
-            from.sendSystemMessage(Component.literal("§cYou cannot duel yourself."));
+            from.sendSystemMessage(Component.literal("You cannot duel yourself."));
             return;
         }
         if (isInDuel(from.getUUID()) || isInDuel(to.getUUID())) {
-            from.sendSystemMessage(Component.literal("§cOne of you is already in a duel."));
+            from.sendSystemMessage(Component.literal("One of you is already in a duel."));
             return;
         }
         INVITES.put(to.getUUID(), new PendingInvite(from.getUUID(), kit, ranked, System.currentTimeMillis() + 60_000));
-        from.sendSystemMessage(Component.literal("§aDuel request sent to §e" + to.getName().getString() + " §a(Kit: §b" + kit + "§a)."));
-        to.sendSystemMessage(Component.literal("§e" + from.getName().getString() + " §achallenged you to a " +
-            (ranked ? "§6Ranked" : "§7Unranked") + " §aduel with kit §b" + kit + "§a! Type §e/duel accept §ato fight."));
+        from.sendSystemMessage(Component.literal("Duel request sent to " + to.getName().getString() + " (Kit: " + kit + ")."));
+        to.sendSystemMessage(Component.literal(from.getName().getString() + " challenged you to a duel with kit " + kit + "! Type /duel accept to fight."));
     }
 
     public static void acceptInvite(ServerPlayer target) {
         lastServer = target.level().getServer();
         PendingInvite invite = INVITES.remove(target.getUUID());
         if (invite == null || System.currentTimeMillis() > invite.expiresAt()) {
-            target.sendSystemMessage(Component.literal("§cYou have no active duel invites."));
+            target.sendSystemMessage(Component.literal("You have no active duel invites."));
             return;
         }
         ServerPlayer challenger = target.level().getServer().getPlayerList().getPlayer(invite.challenger());
         if (challenger == null || isInDuel(challenger.getUUID())) {
-            target.sendSystemMessage(Component.literal("§cChallenger is no longer available."));
+            target.sendSystemMessage(Component.literal("Challenger is no longer available."));
             return;
         }
         startDuel(challenger, target, invite.kit(), invite.ranked());
@@ -396,7 +403,7 @@ public class DuelManager {
     public static void joinQueue(ServerPlayer player, String kit, boolean ranked) {
         lastServer = player.level().getServer();
         if (isInDuel(player.getUUID())) {
-            player.sendSystemMessage(Component.literal("§cYou are already in a duel."));
+            player.sendSystemMessage(Component.literal("You are already in a duel."));
             return;
         }
         leaveQueue(player.getUUID());
@@ -411,7 +418,7 @@ public class DuelManager {
             }
         }
         QUEUES.put(key, player.getUUID());
-        player.sendSystemMessage(Component.literal("§aJoined " + (ranked ? "§6Ranked" : "§7Unranked") + " §aqueue for kit §b" + kit + "§a..."));
+        player.sendSystemMessage(Component.literal("Joined " + (ranked ? "Ranked" : "Unranked") + " queue for kit " + kit + "..."));
     }
 
     public static void leaveQueue(UUID uuid) {
@@ -431,8 +438,8 @@ public class DuelManager {
         }
 
         if (chosenArena == null) {
-            p1.sendSystemMessage(Component.literal("§cNo free arenas available! Ask an admin to set one with /duel admin."));
-            p2.sendSystemMessage(Component.literal("§cNo free arenas available!"));
+            p1.sendSystemMessage(Component.literal("No free arenas available! Ask an admin to set one with /duel admin."));
+            p2.sendSystemMessage(Component.literal("No free arenas available!"));
             return;
         }
 
@@ -452,7 +459,7 @@ public class DuelManager {
         ACTIVE_DUELS.put(p1.getUUID(), duel);
         ACTIVE_DUELS.put(p2.getUUID(), duel);
 
-        String msg = "§6§lDUEL STARTED! §e" + p1.getName().getString() + " §7vs §e" + p2.getName().getString() + " §8(Kit: " + kit + ")";
+        String msg = "DUEL STARTED! " + p1.getName().getString() + " vs " + p2.getName().getString() + " (Kit: " + kit + ")";
         p1.sendSystemMessage(Component.literal(msg));
         p2.sendSystemMessage(Component.literal(msg));
     }
@@ -483,12 +490,12 @@ public class DuelManager {
             DuelStorage.ELO.put(winnerId, wElo + delta);
             DuelStorage.ELO.put(loser.getUUID(), Math.max(100, lElo - delta));
             DuelStorage.save(duel.server);
-            eloSuffix = " §8(§a+" + delta + " §7/ §c-" + delta + " Elo§8)";
+            eloSuffix = " (+" + delta + " / -" + delta + " Elo)";
         }
 
         String winnerName = winner != null ? winner.getName().getString() : "Opponent";
         duel.server.getPlayerList().broadcastSystemMessage(
-            Component.literal("§6[Duel] §e" + winnerName + " §adefeated §e" + loser.getName().getString() + eloSuffix),
+            Component.literal("[Duel] " + winnerName + " defeated " + loser.getName().getString() + eloSuffix),
             false
         );
     }
@@ -523,15 +530,15 @@ public class DuelManager {
         int maxZ = Math.max(arena.bound1.z(), arena.bound2.z());
 
         for (int x = minX; x <= maxX; x++) {
-for (int y = minY; y <= maxY; y++) {
-for (int z = minZ; z <= maxZ; z++) {
-BlockPos pos = new BlockPos(x, y, z);
-snapshot.put(pos, level.getBlockState(pos));
-}
-}
-}
-return snapshot;
-}
+            for (int y = minY; y <= maxY; y++) {
+                for (int z = minZ; z <= maxZ; z++) {
+                    BlockPos pos = new BlockPos(x, y, z);
+                    snapshot.put(pos, level.getBlockState(pos));
+                }
+            }
+        }
+        return snapshot;
+    }
 private static void restoreArenaSnapshot(MinecraftServer server, DuelStorage.ArenaData arena, Map<BlockPos, BlockState> snapshot) {
 if (arena.bound1 == null || arena.bound2 == null || arena.pos1 == null) return;
 ServerLevel level = server.getLevel(arena.pos1.worldKey());
@@ -569,8 +576,12 @@ player.teleportTo(level, pos.x(), pos.y(), pos.z(), Set.of(), pos.yaw(), pos.pit
 }
 }
 
-Once those two commits are saved, check the **Actions** tab on GitHub—if it finishes with a green checkmark, grab **`mod-jar`** at the bottom!
+### Step 2: Drag & Drop Both Files Into GitHub
+1. On GitHub, click into **`src/main/java/deulmod/potato`** (so you see the list of `.java` files).
+2. Click **Add file** -> **Upload files**.
+3. Drag both **`DuelStorage.java`** and **`DuelManager.java`** from your Desktop into the upload box and click **Commit changes**—GitHub will overwrite the old versions cleanly.
+4. Click the **Actions** tab to watch it build!
 
 <FollowUp>
-After committing **`DuelStorage.java`** and **`DuelManager.java`**, check the **Actions** tab and let me know if it turns **green** or if any line shows a compile error!
+Once you upload those two files and check the **Actions** tab, let me know if it finishes with a **green checkmark** or paste any **compile error lines** if anything fails!
 </FollowUp>
