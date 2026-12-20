@@ -1,212 +1,153 @@
 package deulmod.potato;
 
+import net.minecraft.core.BlockPos;
 import net.minecraft.network.chat.Component;
 import net.minecraft.server.MinecraftServer;
-import net.minecraft.server.level.ServerLevel;
-import net.minecraft.server.level.ServerPlayer;
-import net.minecraft.world.item.ItemStack;
+import net.minecraft.server.level.*;
+import net.minecraft.world.entity.Entity;
+import net.minecraft.world.entity.boss.enderdragon.EndCrystal;
+import net.minecraft.world.entity.item.ItemEntity;
+import net.minecraft.world.entity.projectile.Projectile;
 import net.minecraft.world.level.GameType;
-
+import net.minecraft.world.level.block.Block;
+import net.minecraft.world.level.block.state.BlockState;
+import net.minecraft.world.phys.AABB;
 import java.util.*;
 
 public class DuelManager {
     public record PendingInvite(UUID challenger, String kit, boolean ranked, long expiresAt) {}
-    public record SavedState(ItemStack[] inventory, DuelStorage.SpawnPos returnPos, GameType gameMode) {}
-
     public static class ActiveDuel {
-        public final UUID p1;
-        public final UUID p2;
-        public final String arenaName;
-        public final String kit;
-        public final boolean ranked;
-        public final MinecraftServer server;
-
-        public ActiveDuel(UUID p1, UUID p2, String arenaName, String kit, boolean ranked, MinecraftServer server) {
-            this.p1 = p1;
-            this.p2 = p2;
-            this.arenaName = arenaName;
-            this.kit = kit;
-            this.ranked = ranked;
-            this.server = server;
+        public final UUID p1, p2; public final String arenaName, kit; public final boolean ranked;
+        public final MinecraftServer server; public final Map<BlockPos, BlockState> snap;
+        public ActiveDuel(UUID p1, UUID p2, String a, String k, boolean r, MinecraftServer s, Map<BlockPos, BlockState> sn) {
+            this.p1 = p1; this.p2 = p2; arenaName = a; kit = k; ranked = r; server = s; snap = sn;
         }
-
-        public UUID opponentOf(UUID player) {
-            return player.equals(p1) ? p2 : p1;
-        }
+        public UUID opponentOf(UUID u) { return u.equals(p1) ? p2 : p1; }
     }
 
     private static final Map<UUID, PendingInvite> INVITES = new HashMap<>();
-    private static final Map<UUID, ActiveDuel> ACTIVE_DUELS = new HashMap<>();
-    private static final Map<UUID, SavedState> SAVED_STATES = new HashMap<>();
+    private static final Map<UUID, ActiveDuel> ACTIVE = new HashMap<>();
     private static final Map<String, UUID> QUEUES = new HashMap<>();
+    private static MinecraftServer lastServer;
 
-    public static boolean isInDuel(UUID uuid) {
-        return ACTIVE_DUELS.containsKey(uuid);
-    }
+    public static MinecraftServer getServer() { return lastServer; }
+    public static boolean isInDuel(UUID u) { return ACTIVE.containsKey(u); }
 
     public static void sendInvite(ServerPlayer from, ServerPlayer to, String kit, boolean ranked) {
-        if (from.getUUID().equals(to.getUUID())) {
-            from.sendSystemMessage(Component.literal("§cYou cannot duel yourself."));
-            return;
-        }
-        if (isInDuel(from.getUUID()) || isInDuel(to.getUUID())) {
-            from.sendSystemMessage(Component.literal("§cOne of you is already in a duel."));
-            return;
+        lastServer = from.level().getServer();
+        if (from.getUUID().equals(to.getUUID()) || isInDuel(from.getUUID()) || isInDuel(to.getUUID())) {
+            from.sendSystemMessage(Component.literal("Cannot send duel invite right now.")); return;
         }
         INVITES.put(to.getUUID(), new PendingInvite(from.getUUID(), kit, ranked, System.currentTimeMillis() + 60_000));
-        from.sendSystemMessage(Component.literal("§aDuel request sent to §e" + to.getName().getString() + " §a(Kit: §b" + kit + "§a)."));
-        to.sendSystemMessage(Component.literal("§e" + from.getName().getString() + " §achallenged you to a " +
-            (ranked ? "§6Ranked" : "§7Unranked") + " §aduel with kit §b" + kit + "§a! Type §e/duel accept §ato fight."));
+        from.sendSystemMessage(Component.literal("Duel request sent to " + to.getName().getString() + " (" + kit + ")."));
+        to.sendSystemMessage(Component.literal(from.getName().getString() + " challenged you (" + kit + ")! Type /duel accept."));
     }
 
     public static void acceptInvite(ServerPlayer target) {
-        PendingInvite invite = INVITES.remove(target.getUUID());
-        if (invite == null || System.currentTimeMillis() > invite.expiresAt()) {
-            target.sendSystemMessage(Component.literal("§cYou have no active duel invites."));
-            return;
+        lastServer = target.level().getServer();
+        PendingInvite inv = INVITES.remove(target.getUUID());
+        if (inv == null || System.currentTimeMillis() > inv.expiresAt()) {
+            target.sendSystemMessage(Component.literal("No active duel invite.")); return;
         }
-        ServerPlayer challenger = target.level().getServer().getPlayerList().getPlayer(invite.challenger());
-        if (challenger == null || isInDuel(challenger.getUUID())) {
-            target.sendSystemMessage(Component.literal("§cChallenger is no longer available."));
-            return;
-        }
-        startDuel(challenger, target, invite.kit(), invite.ranked());
+        ServerPlayer ch = target.level().getServer().getPlayerList().getPlayer(inv.challenger());
+        if (ch == null || isInDuel(ch.getUUID())) { target.sendSystemMessage(Component.literal("Challenger unavailable.")); return; }
+        startDuel(ch, target, inv.kit(), inv.ranked());
     }
 
-    public static void joinQueue(ServerPlayer player, String kit, boolean ranked) {
-        if (isInDuel(player.getUUID())) {
-            player.sendSystemMessage(Component.literal("§cYou are already in a duel."));
-            return;
+    public static void joinQueue(ServerPlayer p, String kit, boolean ranked) {
+        lastServer = p.level().getServer();
+        if (isInDuel(p.getUUID())) { p.sendSystemMessage(Component.literal("Already in a duel.")); return; }
+        leaveQueue(p.getUUID());
+        String key = (ranked ? "r:" : "u:") + kit.toLowerCase();
+        UUID wait = QUEUES.remove(key);
+        if (wait != null && !wait.equals(p.getUUID())) {
+            ServerPlayer opp = p.level().getServer().getPlayerList().getPlayer(wait);
+            if (opp != null && !isInDuel(opp.getUUID())) { startDuel(opp, p, kit, ranked); return; }
         }
-        leaveQueue(player.getUUID());
-        String key = (ranked ? "ranked:" : "unranked:") + kit.toLowerCase();
-        UUID waitingId = QUEUES.remove(key);
-
-        if (waitingId != null && !waitingId.equals(player.getUUID())) {
-            ServerPlayer opponent = player.level().getServer().getPlayerList().getPlayer(waitingId);
-            if (opponent != null && !isInDuel(opponent.getUUID())) {
-                startDuel(opponent, player, kit, ranked);
-                return;
-            }
-        }
-        QUEUES.put(key, player.getUUID());
-        player.sendSystemMessage(Component.literal("§aJoined " + (ranked ? "§6Ranked" : "§7Unranked") + " §aqueue for kit §b" + kit + "§a..."));
+        QUEUES.put(key, p.getUUID());
+        p.sendSystemMessage(Component.literal("Joined queue for " + kit + "..."));
     }
 
-    public static void leaveQueue(UUID uuid) {
-        QUEUES.values().removeIf(id -> id.equals(uuid));
-    }
+    public static void leaveQueue(UUID u) { QUEUES.values().removeIf(id -> id.equals(u)); }
 
     public static void startDuel(ServerPlayer p1, ServerPlayer p2, String kit, boolean ranked) {
-        MinecraftServer server = p1.level().getServer();
-        String chosenArena = null;
-        for (var entry : DuelStorage.ARENAS.entrySet()) {
-            boolean inUse = ACTIVE_DUELS.values().stream().anyMatch(d -> d.arenaName.equals(entry.getKey()));
-            if (!inUse && entry.getValue().pos1 != null && entry.getValue().pos2 != null) {
-                chosenArena = entry.getKey();
-                break;
-            }
+        MinecraftServer srv = p1.level().getServer(); lastServer = srv;
+        String chosen = null;
+        for (var e : DuelStorage.ARENAS.entrySet()) {
+            boolean used = ACTIVE.values().stream().anyMatch(d -> d.arenaName.equals(e.getKey()));
+            if (!used && e.getValue().pos1 != null && e.getValue().pos2 != null) { chosen = e.getKey(); break; }
         }
+        if (chosen == null) { p1.sendSystemMessage(Component.literal("No free arenas!")); return; }
 
-        if (chosenArena == null) {
-            p1.sendSystemMessage(Component.literal("§cNo free arenas available! Ask an admin to set one with /duel admin."));
-            p2.sendSystemMessage(Component.literal("§cNo free arenas available!"));
-            return;
-        }
+        DuelStorage.ArenaData arena = DuelStorage.ARENAS.get(chosen);
+        Map<BlockPos, BlockState> snap = capture(srv, arena);
+        DuelStorage.saveInventoryBackup(p1); DuelStorage.saveInventoryBackup(p2);
+        tp(p1, arena.pos1); tp(p2, arena.pos2);
+        prep(p1, kit); prep(p2, kit);
 
-        savePlayerState(p1);
-        savePlayerState(p2);
-
-        DuelStorage.ArenaData arena = DuelStorage.ARENAS.get(chosenArena);
-        teleport(p1, arena.pos1);
-        teleport(p2, arena.pos2);
-
-        prepareFighter(p1, kit);
-        prepareFighter(p2, kit);
-
-        ActiveDuel duel = new ActiveDuel(p1.getUUID(), p2.getUUID(), chosenArena, kit, ranked, server);
-        ACTIVE_DUELS.put(p1.getUUID(), duel);
-        ACTIVE_DUELS.put(p2.getUUID(), duel);
-
-        String msg = "§6§lDUEL STARTED! §e" + p1.getName().getString() + " §7vs §e" + p2.getName().getString() + " §8(Kit: " + kit + ")";
-        p1.sendSystemMessage(Component.literal(msg));
-        p2.sendSystemMessage(Component.literal(msg));
+        ActiveDuel d = new ActiveDuel(p1.getUUID(), p2.getUUID(), chosen, kit, ranked, srv, snap);
+        ACTIVE.put(p1.getUUID(), d); ACTIVE.put(p2.getUUID(), d);
+        String msg = "DUEL STARTED: " + p1.getName().getString() + " vs " + p2.getName().getString() + " (" + kit + ")";
+        p1.sendSystemMessage(Component.literal(msg)); p2.sendSystemMessage(Component.literal(msg));
     }
 
     public static void handleDuelLoss(ServerPlayer loser) {
-        ActiveDuel duel = ACTIVE_DUELS.remove(loser.getUUID());
-        if (duel == null) return;
-        UUID winnerId = duel.opponentOf(loser.getUUID());
-        ACTIVE_DUELS.remove(winnerId);
+        ActiveDuel d = ACTIVE.remove(loser.getUUID()); if (d == null) return;
+        UUID winId = d.opponentOf(loser.getUUID()); ACTIVE.remove(winId);
+        ServerPlayer win = d.server.getPlayerList().getPlayer(winId);
+        restorePlayerState(loser); if (win != null) restorePlayerState(win);
+        DuelStorage.ArenaData a = DuelStorage.ARENAS.get(d.arenaName);
+        if (a != null) restoreBlocks(d.server, a, d.snap);
 
-        ServerPlayer winner = duel.server.getPlayerList().getPlayer(winnerId);
-        restorePlayerState(loser);
-        if (winner != null) {
-            restorePlayerState(winner);
+        String eloStr = "";
+        if (d.ranked) {
+            int wE = DuelStorage.getElo(winId), lE = DuelStorage.getElo(loser.getUUID());
+            int delta = Math.max(5, (int) Math.round(32 * (1.0 - (1.0 / (1.0 + Math.pow(10.0, (lE - wE) / 400.0))))));
+            DuelStorage.ELO.put(winId, wE + delta); DuelStorage.ELO.put(loser.getUUID(), Math.max(100, lE - delta));
+            DuelStorage.save(d.server); eloStr = " (+" + delta + " / -" + delta + " Elo)";
         }
-
-        String eloSuffix = "";
-        if (duel.ranked) {
-            int wElo = DuelStorage.getElo(winnerId);
-            int lElo = DuelStorage.getElo(loser.getUUID());
-            double expected = 1.0 / (1.0 + Math.pow(10.0, (lElo - wElo) / 400.0));
-            int delta = Math.max(5, (int) Math.round(32 * (1.0 - expected)));
-            DuelStorage.ELO.put(winnerId, wElo + delta);
-            DuelStorage.ELO.put(loser.getUUID(), Math.max(100, lElo - delta));
-            DuelStorage.save(duel.server);
-            eloSuffix = " §8(§a+" + delta + " §7/ §c-" + delta + " Elo§8)";
-        }
-
-        String winnerName = winner != null ? winner.getName().getString() : "Opponent";
-        duel.server.getPlayerList().broadcastSystemMessage(
-            Component.literal("§6[Duel] §e" + winnerName + " §adefeated §e" + loser.getName().getString() + eloSuffix),
-            false
-        );
+        String wName = win != null ? win.getName().getString() : "Opponent";
+        d.server.getPlayerList().broadcastSystemMessage(Component.literal("[Duel] " + wName + " defeated " + loser.getName().getString() + eloStr), false);
     }
 
-    private static void savePlayerState(ServerPlayer player) {
-        ItemStack[] inv = new ItemStack[player.getInventory().getContainerSize()];
-        for (int i = 0; i < inv.length; i++) {
-            inv[i] = player.getInventory().getItem(i).copy();
-        }
-        DuelStorage.SpawnPos pos = new DuelStorage.SpawnPos(
-            player.level().dimension().identifier().toString(),
-            player.getX(), player.getY(), player.getZ(), player.getYRot(), player.getXRot()
-        );
-        SAVED_STATES.put(player.getUUID(), new SavedState(inv, pos, player.gameMode.getGameModeForPlayer()));
+    public static void restorePlayerState(ServerPlayer p) {
+        p.getInventory().clearContent(); p.removeAllEffects();
+        p.setHealth(p.getMaxHealth()); p.getFoodData().setFoodLevel(20); p.setRemainingFireTicks(0);
+        DuelStorage.SpawnPos ret = DuelStorage.restoreInventoryBackup(p);
+        if (ret != null) tp(p, DuelStorage.LOBBY_SPAWN != null ? DuelStorage.LOBBY_SPAWN : ret);
+        else if (DuelStorage.LOBBY_SPAWN != null) tp(p, DuelStorage.LOBBY_SPAWN);
+        p.containerMenu.broadcastChanges();
     }
 
-    private static void restorePlayerState(ServerPlayer player) {
-        SavedState state = SAVED_STATES.remove(player.getUUID());
-        player.getInventory().clearContent();
-        player.removeAllEffects();
-        player.setHealth(player.getMaxHealth());
-        player.getFoodData().setFoodLevel(20);
-        player.setRemainingFireTicks(0);
-
-        if (state != null) {
-            for (int i = 0; i < state.inventory().length; i++) {
-                player.getInventory().setItem(i, state.inventory()[i]);
-            }
-            player.setGameMode(state.gameMode());
-            teleport(player, DuelStorage.LOBBY_SPAWN != null ? DuelStorage.LOBBY_SPAWN : state.returnPos());
-        }
-        player.containerMenu.broadcastChanges();
+    private static Map<BlockPos, BlockState> capture(MinecraftServer srv, DuelStorage.ArenaData a) {
+        Map<BlockPos, BlockState> map = new HashMap<>();
+        if (a.bound1 == null || a.bound2 == null || a.pos1 == null) return map;
+        ServerLevel lvl = srv.getLevel(a.pos1.worldKey()); if (lvl == null) return map;
+        for (int x = Math.min(a.bound1.x(), a.bound2.x()); x <= Math.max(a.bound1.x(), a.bound2.x()); x++)
+            for (int y = Math.min(a.bound1.y(), a.bound2.y()); y <= Math.max(a.bound1.y(), a.bound2.y()); y++)
+                for (int z = Math.min(a.bound1.z(), a.bound2.z()); z <= Math.max(a.bound1.z(), a.bound2.z()); z++) {
+                    BlockPos bp = new BlockPos(x, y, z); map.put(bp, lvl.getBlockState(bp));
+                }
+        return map;
     }
 
-    private static void prepareFighter(ServerPlayer player, String kit) {
-        player.setGameMode(GameType.SURVIVAL);
-        player.removeAllEffects();
-        player.setHealth(player.getMaxHealth());
-        player.getFoodData().setFoodLevel(20);
-        player.setRemainingFireTicks(0);
-        DuelStorage.loadKit(kit, player);
+    private static void restoreBlocks(MinecraftServer srv, DuelStorage.ArenaData a, Map<BlockPos, BlockState> map) {
+        if (a.bound1 == null || a.bound2 == null || a.pos1 == null) return;
+        ServerLevel lvl = srv.getLevel(a.pos1.worldKey()); if (lvl == null) return;
+        map.forEach((bp, st) -> { if (!lvl.getBlockState(bp).equals(st)) lvl.setBlock(bp, st, Block.UPDATE_CLIENTS | Block.UPDATE_KNOWN_SHAPE); });
+        AABB box = new AABB(Math.min(a.bound1.x(), a.bound2.x()) - 1, Math.min(a.bound1.y(), a.bound2.y()) - 1, Math.min(a.bound1.z(), a.bound2.z()) - 1,
+            Math.max(a.bound1.x(), a.bound2.x()) + 2, Math.max(a.bound1.y(), a.bound2.y()) + 2, Math.max(a.bound1.z(), a.bound2.z()) + 2);
+        for (Entity e : lvl.getEntities((Entity) null, box, ent -> ent instanceof ItemEntity || ent instanceof EndCrystal || ent instanceof Projectile)) e.discard();
     }
 
-    private static void teleport(ServerPlayer player, DuelStorage.SpawnPos pos) {
-        ServerLevel level = player.level().getServer().getLevel(pos.worldKey());
-        if (level != null) {
-            player.teleportTo(level, pos.x(), pos.y(), pos.z(), Set.of(), pos.yaw(), pos.pitch(), false);
-        }
+    private static void prep(ServerPlayer p, String kit) {
+        p.setGameMode(GameType.SURVIVAL); p.removeAllEffects();
+        p.setHealth(p.getMaxHealth()); p.getFoodData().setFoodLevel(20); p.setRemainingFireTicks(0);
+        DuelStorage.loadKit(kit, p);
+    }
+
+    private static void tp(ServerPlayer p, DuelStorage.SpawnPos pos) {
+        ServerLevel lvl = p.level().getServer().getLevel(pos.worldKey());
+        if (lvl != null) p.teleportTo(lvl, pos.x(), pos.y(), pos.z(), Set.of(), pos.yaw(), pos.pitch(), false);
     }
 }
