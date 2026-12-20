@@ -240,7 +240,7 @@ PotatocatSDuelMod.LOGGER.error("Failed to read kit " + kitName, e);
 return result;
 }
 public static boolean loadKit(String kitName, ServerPlayer player) {
-ItemStack[] items = readKitItems(kitName, player.getUUID(), player.level().getServer());
+var items = readKitItems(kitName, player.getUUID(), player.level().getServer());
 player.getInventory().clearContent();
 for (int i = 0; i < items.length && i < player.getInventory().getContainerSize(); i++) {
 player.getInventory().setItem(i, items[i].copy());
@@ -300,7 +300,8 @@ return "§cError pasting schematic: " + e.getMessage();
 ---
 
 ### 2. Replace `src/main/java/deulmod/potato/DuelManager.java`
-Open `src/main/java/deulmod/potato/DuelManager.java` on GitHub -> click **Pencil (Edit)** -> press **`Ctrl + A`** -> **`Delete`** -> paste this exact block -> click **Commit changes**:
+1. Open `src/main/java/deulmod/potato/DuelManager.java` on GitHub and click the **Pencil (Edit)** icon.
+2. Press **`Ctrl + A`** -> **Delete** so it is completely blank, paste this exact code, and click **Commit changes**:
 
 ```java
 package deulmod.potato;
@@ -568,8 +569,8 @@ player.teleportTo(level, pos.x(), pos.y(), pos.z(), Set.of(), pos.yaw(), pos.pit
 }
 }
 
-Once those two files are saved, check the **Actions** tab on GitHub—if it hits any `26.2` compile error, paste the red error lines here!
+Once those two commits are saved, check the **Actions** tab on GitHub—if it finishes with a green checkmark, grab **`mod-jar`** at the bottom!
 
 <FollowUp>
-After committing **`DuelStorage.java`** and **`DuelManager.java`**, check the **Actions** tab and let me know if the build turns **green** or shows a **red error**!
+After committing **`DuelStorage.java`** and **`DuelManager.java`**, check the **Actions** tab and let me know if it turns **green** or if any line shows a compile error!
 </FollowUp>
