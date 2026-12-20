@@ -1,62 +1,28 @@
 java
 package deulmod.potato;
 
-import com.google.gson.Gson;
-import com.google.gson.GsonBuilder;
-import com.google.gson.JsonObject;
-import com.google.gson.JsonParser;
-import net.minecraft.core.BlockPos;
-import net.minecraft.core.Vec3i;
+import com.google.gson.*;
+import net.minecraft.core.*;
 import net.minecraft.core.registries.Registries;
-import net.minecraft.nbt.CompoundTag;
-import net.minecraft.nbt.ListTag;
-import net.minecraft.nbt.NbtAccounter;
-import net.minecraft.nbt.NbtIo;
-import net.minecraft.nbt.NbtOps;
-import net.minecraft.resources.Identifier;
-import net.minecraft.resources.ResourceKey;
+import net.minecraft.nbt.*;
+import net.minecraft.resources.*;
 import net.minecraft.server.MinecraftServer;
-import net.minecraft.server.level.ServerLevel;
-import net.minecraft.server.level.ServerPlayer;
+import net.minecraft.server.level.*;
 import net.minecraft.world.item.ItemStack;
-import net.minecraft.world.level.GameType;
-import net.minecraft.world.level.Level;
-import net.minecraft.world.level.block.Block;
-import net.minecraft.world.level.block.Blocks;
-import net.minecraft.world.level.levelgen.structure.templatesystem.StructurePlaceSettings;
-import net.minecraft.world.level.levelgen.structure.templatesystem.StructureTemplate;
+import net.minecraft.world.level.*;
+import net.minecraft.world.level.block.*;
+import net.minecraft.world.level.levelgen.structure.templatesystem.*;
 import net.minecraft.world.level.storage.LevelResource;
-
-import java.nio.file.Files;
-import java.nio.file.Path;
-import java.util.ArrayList;
-import java.util.Arrays;
-import java.util.HashMap;
-import java.util.List;
-import java.util.Map;
-import java.util.UUID;
+import java.nio.file.*;
+import java.util.*;
 
 public class DuelStorage {
     private static final Gson GSON = new GsonBuilder().setPrettyPrinting().create();
-
     public record SpawnPos(String dimension, double x, double y, double z, float yaw, float pitch) {
-        public ResourceKey<Level> worldKey() {
-            return ResourceKey.create(Registries.DIMENSION, Identifier.parse(dimension));
-        }
+        public ResourceKey<Level> worldKey() { return ResourceKey.create(Registries.DIMENSION, Identifier.parse(dimension)); }
     }
-
-    public record BlockCoord(int x, int y, int z) {
-        public BlockPos toBlockPos() {
-            return new BlockPos(x, y, z);
-        }
-    }
-
-    public static class ArenaData {
-        public SpawnPos pos1;
-        public SpawnPos pos2;
-        public BlockCoord bound1;
-        public BlockCoord bound2;
-    }
+    public record BlockCoord(int x, int y, int z) {}
+    public static class ArenaData { public SpawnPos pos1, pos2; public BlockCoord bound1, bound2; }
 
     public static final Map<String, ArenaData> ARENAS = new HashMap<>();
     public static final Map<UUID, Integer> ELO = new HashMap<>();
@@ -66,256 +32,167 @@ public class DuelStorage {
     public static void load(MinecraftServer server) {
         dataDir = server.getWorldPath(LevelResource.ROOT).resolve("pvpduel");
         try {
-            Files.createDirectories(dataDir.resolve("kits"));
-            Files.createDirectories(dataDir.resolve("player_kits"));
-            Files.createDirectories(dataDir.resolve("schematics"));
-            Files.createDirectories(dataDir.resolve("backups"));
-
-            Path stateFile = dataDir.resolve("data.json");
-            if (Files.exists(stateFile)) {
-                JsonObject root = JsonParser.parseString(Files.readString(stateFile)).getAsJsonObject();
-                if (root.has("lobby")) LOBBY_SPAWN = GSON.fromJson(root.get("lobby"), SpawnPos.class);
-                if (root.has("arenas")) {
-                    JsonObject arenasObj = root.getAsJsonObject("arenas");
-                    for (String key : arenasObj.keySet()) {
-                        ARENAS.put(key, GSON.fromJson(arenasObj.get(key), ArenaData.class));
-                    }
-                }
-                if (root.has("elo")) {
-                    JsonObject eloObj = root.getAsJsonObject("elo");
-                    for (String uuid : eloObj.keySet()) {
-                        ELO.put(UUID.fromString(uuid), eloObj.get(uuid).getAsInt());
-                    }
-                }
+            for (String d : List.of("kits", "player_kits", "schematics", "backups")) Files.createDirectories(dataDir.resolve(d));
+            Path f = dataDir.resolve("data.json");
+            if (Files.exists(f)) {
+                JsonObject r = JsonParser.parseString(Files.readString(f)).getAsJsonObject();
+                if (r.has("lobby")) LOBBY_SPAWN = GSON.fromJson(r.get("lobby"), SpawnPos.class);
+                if (r.has("arenas")) r.getAsJsonObject("arenas").entrySet().forEach(e -> ARENAS.put(e.getKey(), GSON.fromJson(e.getValue(), ArenaData.class)));
+                if (r.has("elo")) r.getAsJsonObject("elo").entrySet().forEach(e -> ELO.put(UUID.fromString(e.getKey()), e.getValue().getAsInt()));
             }
-        } catch (Exception e) {
-            PotatocatSDuelMod.LOGGER.error("Failed to load PvP Duel data", e);
-        }
+        } catch (Exception e) { PotatocatSDuelMod.LOGGER.error("Load failed", e); }
     }
 
     public static void save(MinecraftServer server) {
         if (dataDir == null) return;
         try {
-            JsonObject root = new JsonObject();
-            if (LOBBY_SPAWN != null) root.add("lobby", GSON.toJsonTree(LOBBY_SPAWN));
-            JsonObject arenasObj = new JsonObject();
-            ARENAS.forEach((k, v) -> arenasObj.add(k, GSON.toJsonTree(v)));
-            root.add("arenas", arenasObj);
-
-            JsonObject eloObj = new JsonObject();
-            ELO.forEach((uuid, rating) -> eloObj.addProperty(uuid.toString(), rating));
-            root.add("elo", eloObj);
-
-            Files.writeString(dataDir.resolve("data.json"), GSON.toJson(root));
-        } catch (Exception e) {
-            PotatocatSDuelMod.LOGGER.error("Failed to save PvP Duel data", e);
-        }
+            JsonObject r = new JsonObject();
+            if (LOBBY_SPAWN != null) r.add("lobby", GSON.toJsonTree(LOBBY_SPAWN));
+            JsonObject a = new JsonObject(); ARENAS.forEach((k, v) -> a.add(k, GSON.toJsonTree(v))); r.add("arenas", a);
+            JsonObject el = new JsonObject(); ELO.forEach((u, v) -> el.addProperty(u.toString(), v)); r.add("elo", el);
+            Files.writeString(dataDir.resolve("data.json"), GSON.toJson(r));
+        } catch (Exception e) { PotatocatSDuelMod.LOGGER.error("Save failed", e); }
     }
 
-    public static int getElo(UUID uuid) {
-        return ELO.computeIfAbsent(uuid, k -> 1000);
-    }
+    public static int getElo(UUID u) { return ELO.computeIfAbsent(u, k -> 1000); }
+    public static boolean hasDiskBackup(UUID u) { return dataDir != null && Files.exists(dataDir.resolve("backups").resolve(u + ".nbt")); }
 
-    public static boolean hasDiskBackup(UUID uuid) {
-        return dataDir != null && Files.exists(dataDir.resolve("backups").resolve(uuid + ".nbt"));
-    }
-
-    public static void saveInventoryBackup(ServerPlayer player) {
+    public static void saveInventoryBackup(ServerPlayer p) {
         try {
-            CompoundTag root = new CompoundTag();
-            ListTag items = new ListTag();
-            for (int i = 0; i < player.getInventory().getContainerSize(); i++) {
-                ItemStack stack = player.getInventory().getItem(i);
-                if (!stack.isEmpty()) {
-                    CompoundTag entry = new CompoundTag();
-                    entry.putByte("Slot", (byte) i);
-                    ItemStack.CODEC.encodeStart(player.registryAccess().createSerializationContext(NbtOps.INSTANCE), stack)
-                        .result().ifPresent(tag -> entry.put("Item", tag));
-                    items.add(entry);
+            CompoundTag r = new CompoundTag(); ListTag list = new ListTag();
+            for (int i = 0; i < p.getInventory().getContainerSize(); i++) {
+                ItemStack s = p.getInventory().getItem(i);
+                if (!s.isEmpty()) {
+                    CompoundTag e = new CompoundTag(); e.putByte("Slot", (byte) i);
+                    ItemStack.CODEC.encodeStart(p.registryAccess().createSerializationContext(NbtOps.INSTANCE), s).result().ifPresent(t -> e.put("Item", t));
+                    list.add(e);
                 }
             }
-            root.put("Items", items);
-            root.putString("GameMode", player.gameMode.getGameModeForPlayer().getName());
-            root.putString("Dim", player.level().dimension().identifier().toString());
-            root.putDouble("X", player.getX());
-            root.putDouble("Y", player.getY());
-            root.putDouble("Z", player.getZ());
-            root.putFloat("Yaw", player.getYRot());
-            root.putFloat("Pitch", player.getXRot());
-            NbtIo.writeCompressed(root, dataDir.resolve("backups").resolve(player.getUUID() + ".nbt"));
-        } catch (Exception e) {
-            PotatocatSDuelMod.LOGGER.error("Failed to backup player inventory", e);
-        }
+            r.put("Items", list); r.putString("GameMode", p.gameMode.getGameModeForPlayer().getName());
+            r.putString("Dim", p.level().dimension().identifier().toString());
+            r.putDouble("X", p.getX()); r.putDouble("Y", p.getY()); r.putDouble("Z", p.getZ());
+            r.putFloat("Yaw", p.getYRot()); r.putFloat("Pitch", p.getXRot());
+            NbtIo.writeCompressed(r, dataDir.resolve("backups").resolve(p.getUUID() + ".nbt"));
+        } catch (Exception e) { PotatocatSDuelMod.LOGGER.error("Backup failed", e); }
     }
 
-    public static SpawnPos restoreInventoryBackup(ServerPlayer player) {
-        Path file = dataDir.resolve("backups").resolve(player.getUUID() + ".nbt");
-        if (!Files.exists(file)) return null;
+    public static SpawnPos restoreInventoryBackup(ServerPlayer p) {
+        Path f = dataDir.resolve("backups").resolve(p.getUUID() + ".nbt");
+        if (!Files.exists(f)) return null;
         try {
-            CompoundTag root = NbtIo.readCompressed(file, NbtAccounter.unlimitedHeap());
-            player.getInventory().clearContent();
-            ListTag items = root.getListOrEmpty("Items");
-            for (int i = 0; i < items.size(); i++) {
-                CompoundTag entry = items.getCompoundOrEmpty(i);
-                int slot = entry.getByteOr("Slot", (byte) 0) & 255;
-                entry.getCompound("Item").flatMap(itemTag ->
-                    ItemStack.CODEC.parse(player.registryAccess().createSerializationContext(NbtOps.INSTANCE), itemTag).result()
-                ).ifPresent(stack -> player.getInventory().setItem(slot, stack));
+            CompoundTag r = NbtIo.readCompressed(f, NbtAccounter.unlimitedHeap());
+            p.getInventory().clearContent();
+            ListTag list = r.getListOrEmpty("Items");
+            for (int i = 0; i < list.size(); i++) {
+                CompoundTag e = list.getCompoundOrEmpty(i);
+                int slot = e.getByteOr("Slot", (byte) 0) & 255;
+                e.getCompound("Item").flatMap(t -> ItemStack.CODEC.parse(p.registryAccess().createSerializationContext(NbtOps.INSTANCE), t).result()).ifPresent(s -> p.getInventory().setItem(slot, s));
             }
-            GameType gm = GameType.byName(root.getStringOr("GameMode", "survival"), GameType.SURVIVAL);
-            player.setGameMode(gm);
-            player.containerMenu.broadcastChanges();
-
-            SpawnPos pos = new SpawnPos(
-                root.getStringOr("Dim", "minecraft:overworld"),
-                root.getDoubleOr("X", player.getX()),
-                root.getDoubleOr("Y", player.getY()),
-                root.getDoubleOr("Z", player.getZ()),
-                root.getFloatOr("Yaw", 0f),
-                root.getFloatOr("Pitch", 0f)
-            );
-            Files.deleteIfExists(file);
+            p.setGameMode(GameType.byName(r.getStringOr("GameMode", "survival"), GameType.SURVIVAL));
+            p.containerMenu.broadcastChanges();
+            SpawnPos pos = new SpawnPos(r.getStringOr("Dim", "minecraft:overworld"), r.getDoubleOr("X", p.getX()), r.getDoubleOr("Y", p.getY()), r.getDoubleOr("Z", p.getZ()), r.getFloatOr("Yaw", 0f), r.getFloatOr("Pitch", 0f));
+            Files.deleteIfExists(f);
             return pos;
-        } catch (Exception e) {
-            PotatocatSDuelMod.LOGGER.error("Failed to restore player inventory", e);
-            return null;
-        }
+        } catch (Exception e) { return null; }
     }
 
-    public static void saveKit(String kitName, ServerPlayer player) throws Exception {
-        CompoundTag root = new CompoundTag();
-        ListTag items = new ListTag();
-        for (int i = 0; i < player.getInventory().getContainerSize(); i++) {
-            ItemStack stack = player.getInventory().getItem(i);
-            if (!stack.isEmpty()) {
-                CompoundTag entry = new CompoundTag();
-                entry.putByte("Slot", (byte) i);
-                ItemStack.CODEC.encodeStart(player.registryAccess().createSerializationContext(NbtOps.INSTANCE), stack)
-                    .result().ifPresent(tag -> entry.put("Item", tag));
-                items.add(entry);
+    public static void saveKit(String name, ServerPlayer p) throws Exception {
+        CompoundTag r = new CompoundTag(); ListTag list = new ListTag();
+        for (int i = 0; i < p.getInventory().getContainerSize(); i++) {
+            ItemStack s = p.getInventory().getItem(i);
+            if (!s.isEmpty()) {
+                CompoundTag e = new CompoundTag(); e.putByte("Slot", (byte) i);
+                ItemStack.CODEC.encodeStart(p.registryAccess().createSerializationContext(NbtOps.INSTANCE), s).result().ifPresent(t -> e.put("Item", t));
+                list.add(e);
             }
         }
-        root.put("Items", items);
-        NbtIo.writeCompressed(root, dataDir.resolve("kits").resolve(kitName.toLowerCase() + ".nbt"));
+        r.put("Items", list);
+        NbtIo.writeCompressed(r, dataDir.resolve("kits").resolve(name.toLowerCase() + ".nbt"));
     }
 
-    public static void savePlayerKitLayout(UUID uuid, String kitName, ItemStack[] slots) throws Exception {
-        Path playerDir = dataDir.resolve("player_kits").resolve(uuid.toString());
-        Files.createDirectories(playerDir);
-        CompoundTag root = new CompoundTag();
-        ListTag items = new ListTag();
-        MinecraftServer server = DuelManager.getServer();
-        if (server == null) return;
-
+    public static void savePlayerKitLayout(UUID u, String name, ItemStack[] slots) throws Exception {
+        Path dir = dataDir.resolve("player_kits").resolve(u.toString()); Files.createDirectories(dir);
+        MinecraftServer srv = DuelManager.getServer(); if (srv == null) return;
+        CompoundTag r = new CompoundTag(); ListTag list = new ListTag();
         for (int i = 0; i < slots.length; i++) {
             if (slots[i] != null && !slots[i].isEmpty()) {
-                CompoundTag entry = new CompoundTag();
-                entry.putByte("Slot", (byte) i);
-                ItemStack.CODEC.encodeStart(server.registryAccess().createSerializationContext(NbtOps.INSTANCE), slots[i])
-                    .result().ifPresent(tag -> entry.put("Item", tag));
-                items.add(entry);
+                CompoundTag e = new CompoundTag(); e.putByte("Slot", (byte) i);
+                ItemStack.CODEC.encodeStart(srv.registryAccess().createSerializationContext(NbtOps.INSTANCE), slots[i]).result().ifPresent(t -> e.put("Item", t));
+                list.add(e);
             }
         }
-        root.put("Items", items);
-        NbtIo.writeCompressed(root, playerDir.resolve(kitName.toLowerCase() + ".nbt"));
+        r.put("Items", list);
+        NbtIo.writeCompressed(r, dir.resolve(name.toLowerCase() + ".nbt"));
     }
 
-    public static void deletePlayerKitLayout(UUID uuid, String kitName) {
+    public static void deletePlayerKitLayout(UUID u, String name) {
+        try { Files.deleteIfExists(dataDir.resolve("player_kits").resolve(u.toString()).resolve(name.toLowerCase() + ".nbt")); } catch (Exception ignored) {}
+    }
+
+    public static boolean loadKit(String name, ServerPlayer p) {
+        Path custom = dataDir.resolve("player_kits").resolve(p.getUUID().toString()).resolve(name.toLowerCase() + ".nbt");
+        Path chosen = Files.exists(custom) ? custom : dataDir.resolve("kits").resolve(name.toLowerCase() + ".nbt");
+        if (!Files.exists(chosen)) return false;
         try {
+            CompoundTag r = NbtIo.readCompressed(chosen, NbtAccounter.unlimitedHeap());
+            p.getInventory().clearContent();
+            ListTag list = r.getListOrEmpty("Items");
+            for (int i = 0; i < list.size(); i++) {
+                CompoundTag e = list.getCompoundOrEmpty(i);
+                int slot = e.getByteOr("Slot", (byte) 0) & 255;
+                e.getCompound("Item").flatMap(t -> ItemStack.CODEC.parse(p.registryAccess().createSerializationContext(NbtOps.INSTANCE), t).result()).ifPresent(s -> p.getInventory().setItem(slot, s));
+            }
+            p.containerMenu.broadcastChanges();
+            return true;
+        } catch (Exception e) { return false; }
+    }
+
+    public static List<String> listKits() {
+        List<String> kits = new ArrayList<>();
+        try (var s = Files.list(dataDir.resolve("kits"))) { s.filter(p -> p.toString().endsWith(".nbt")).forEach(p -> kits.add(p.getFileName().toString().replace(".nbt", ""))); } catch (Exception ignored) {}
+        return kits;
+    }
+
+    public static String pasteArenaSchematic(ServerPlayer admin, String arenaName, String fileName) {
+        String clean = fileName.endsWith(".nbt") ? fileName : fileName + ".nbt";
+        Path path = dataDir.resolve("schematics").resolve(clean);
+        if (!Files.exists(path)) return "Schematic not found in world/pvpduel/schematics/" + clean;
+        try {
+            CompoundTag nbt = NbtIo.readCompressed(path, NbtAccounter.unlimitedHeap());
+            ServerLevel lvl = (ServerLevel) admin.level();
+            StructureTemplate tpl = new StructureTemplate();
+            tpl.load(lvl.holderLookup(Registries.BLOCK), nbt);
+            BlockPos orig = admin.blockPosition();
+            tpl.placeInWorld(lvl, orig, orig, new StructurePlaceSettings(), lvl.getRandom(), Block.UPDATE_CLIENTS);
+            Vec3i sz = tpl.getSize();
+            BlockPos max = orig.offset(Math.max(0, sz.getX() - 1), Math.max(0, sz.getY() - 1), Math.max(0, sz.getZ() - 1));
+            ArenaData a = ARENAS.computeIfAbsent(arenaName, k -> new ArenaData());
+            a.bound1 = new BlockCoord(orig.getX(), orig.getY(), orig.getZ());
 Use code with caution.
-Files.deleteIfExists(dataDir.resolve("player_kits").resolve(uuid.toString()).resolve(kitName.toLowerCase() + ".nbt"));
-} catch (Exception ignored) {}
+a.bound2 = new BlockCoord(max.getX(), max.getY(), max.getZ());
+String dim = lvl.dimension().identifier().toString();
+for (int x = orig.getX(); x <= max.getX(); x++)
+for (int y = orig.getY(); y <= max.getY(); y++)
+for (int z = orig.getZ(); z <= max.getZ(); z++) {
+BlockPos bp = new BlockPos(x, y, z);
+if (lvl.getBlockState(bp).is(Blocks.REDSTONE_BLOCK)) a.pos1 = new SpawnPos(dim, x + 0.5, y + 1.0, z + 0.5, 0f, 0f);
+else if (lvl.getBlockState(bp).is(Blocks.LAPIS_BLOCK)) a.pos2 = new SpawnPos(dim, x + 0.5, y + 1.0, z + 0.5, 180f, 0f);
 }
-public static ItemStack[] readKitItems(String kitName, UUID playerUuid, MinecraftServer server) {
-ItemStack[] result = new ItemStack[45];
-Arrays.fill(result, ItemStack.EMPTY);
-Path customFile = playerUuid != null ? dataDir.resolve("player_kits").resolve(playerUuid.toString()).resolve(kitName.toLowerCase() + ".nbt") : null;
-Path defaultFile = dataDir.resolve("kits").resolve(kitName.toLowerCase() + ".nbt");
-Path chosen = (customFile != null && Files.exists(customFile)) ? customFile : defaultFile;
-if (!Files.exists(chosen)) return result;
-try {
-CompoundTag root = NbtIo.readCompressed(chosen, NbtAccounter.unlimitedHeap());
-ListTag items = root.getListOrEmpty("Items");
-for (int i = 0; i < items.size(); i++) {
-CompoundTag entry = items.getCompoundOrEmpty(i);
-int slot = entry.getByteOr("Slot", (byte) 0) & 255;
-if (slot < result.length) {
-entry.getCompound("Item").flatMap(itemTag ->
-ItemStack.CODEC.parse(server.registryAccess().createSerializationContext(NbtOps.INSTANCE), itemTag).result()
-).ifPresent(stack -> result[slot] = stack);
-}
-}
-} catch (Exception e) {
-PotatocatSDuelMod.LOGGER.error("Failed to read kit " + kitName, e);
-}
-return result;
-}
-public static boolean loadKit(String kitName, ServerPlayer player) {
-ItemStack[] items = readKitItems(kitName, player.getUUID(), player.level().getServer());
-player.getInventory().clearContent();
-for (int i = 0; i < items.length && i < player.getInventory().getContainerSize(); i++) {
-player.getInventory().setItem(i, items[i].copy());
-}
-player.containerMenu.broadcastChanges();
-return true;
-}
-public static List listKits() {
-List kits = new ArrayList<>();
-try (var stream = Files.list(dataDir.resolve("kits"))) {
-stream.filter(p -> p.toString().endsWith(".nbt"))
-.forEach(p -> kits.add(p.getFileName().toString().replace(".nbt", "")));
-} catch (Exception ignored) {}
-return kits;
-}
-public static String pasteArenaSchematic(ServerPlayer admin, String arenaName, String fileName) {
-String cleanName = fileName.endsWith(".nbt") ? fileName : fileName + ".nbt";
-Path schemPath = dataDir.resolve("schematics").resolve(cleanName);
-if (!Files.exists(schemPath)) {
-return "Schematic not found! Put " + cleanName + " inside world/pvpduel/schematics/";
-}
-try {
-CompoundTag nbt = NbtIo.readCompressed(schemPath, NbtAccounter.unlimitedHeap());
-ServerLevel level = (ServerLevel) admin.level();
-StructureTemplate template = new StructureTemplate();
-template.load(level.holderLookup(Registries.BLOCK), nbt);
-BlockPos origin = admin.blockPosition();
-template.placeInWorld(level, origin, origin, new StructurePlaceSettings(), level.getRandom(), Block.UPDATE_CLIENTS);
-Vec3i size = template.getSize();
-BlockPos maxCorner = origin.offset(Math.max(0, size.getX() - 1), Math.max(0, size.getY() - 1), Math.max(0, size.getZ() - 1));
-ArenaData arena = ARENAS.computeIfAbsent(arenaName, k -> new ArenaData());
-arena.bound1 = new BlockCoord(origin.getX(), origin.getY(), origin.getZ());
-arena.bound2 = new BlockCoord(maxCorner.getX(), maxCorner.getY(), maxCorner.getZ());
-String dim = level.dimension().identifier().toString();
-for (int x = origin.getX(); x <= maxCorner.getX(); x++) {
-for (int y = origin.getY(); y <= maxCorner.getY(); y++) {
-for (int z = origin.getZ(); z <= maxCorner.getZ(); z++) {
-BlockPos p = new BlockPos(x, y, z);
-if (level.getBlockState(p).is(Blocks.REDSTONE_BLOCK)) {
-arena.pos1 = new SpawnPos(dim, x + 0.5, y + 1.0, z + 0.5, 0f, 0f);
-} else if (level.getBlockState(p).is(Blocks.LAPIS_BLOCK)) {
-arena.pos2 = new SpawnPos(dim, x + 0.5, y + 1.0, z + 0.5, 180f, 0f);
-}
-}
-}
-}
-save(level.getServer());
-return "Pasted schematic " + cleanName + " and set arena " + arenaName + " bounds!";
-} catch (Exception e) {
-PotatocatSDuelMod.LOGGER.error("Failed to paste schematic", e);
-return "Error pasting schematic: " + e.getMessage();
-}
+save(lvl.getServer());
+return "Pasted " + clean + " and configured arena " + arenaName + "!";
+} catch (Exception e) { return "Error: " + e.getMessage(); }
 }
 }
 
-#### File 2: Save as `DuelManager.java`
+3. **Now open `src/main/java/deulmod/potato/DuelManager.java` on GitHub** -> click **Edit (Pencil)** -> press **`Ctrl + A`** -> **Delete** -> paste this compact `DuelManager.java` -> click **Commit changes** twice:
+
 ```java
 package deulmod.potato;
 
 import net.minecraft.core.BlockPos;
 import net.minecraft.network.chat.Component;
 import net.minecraft.server.MinecraftServer;
-import net.minecraft.server.level.ServerLevel;
-import net.minecraft.server.level.ServerPlayer;
+import net.minecraft.server.level.*;
 import net.minecraft.world.entity.Entity;
 import net.minecraft.world.entity.boss.enderdragon.EndCrystal;
 import net.minecraft.world.entity.item.ItemEntity;
@@ -324,264 +201,142 @@ import net.minecraft.world.level.GameType;
 import net.minecraft.world.level.block.Block;
 import net.minecraft.world.level.block.state.BlockState;
 import net.minecraft.world.phys.AABB;
-
-import java.util.HashMap;
-import java.util.Map;
-import java.util.Set;
-import java.util.UUID;
+import java.util.*;
 
 public class DuelManager {
     public record PendingInvite(UUID challenger, String kit, boolean ranked, long expiresAt) {}
-
     public static class ActiveDuel {
-        public final UUID p1;
-        public final UUID p2;
-        public final String arenaName;
-        public final String kit;
-        public final boolean ranked;
-        public final MinecraftServer server;
-        public final Map<BlockPos, BlockState> blockSnapshot;
-
-        public ActiveDuel(UUID p1, UUID p2, String arenaName, String kit, boolean ranked, MinecraftServer server, Map<BlockPos, BlockState> blockSnapshot) {
-            this.p1 = p1;
-            this.p2 = p2;
-            this.arenaName = arenaName;
-            this.kit = kit;
-            this.ranked = ranked;
-            this.server = server;
-            this.blockSnapshot = blockSnapshot;
+        public final UUID p1, p2; public final String arenaName, kit; public final boolean ranked;
+        public final MinecraftServer server; public final Map<BlockPos, BlockState> snap;
+        public ActiveDuel(UUID p1, UUID p2, String a, String k, boolean r, MinecraftServer s, Map<BlockPos, BlockState> sn) {
+            this.p1 = p1; this.p2 = p2; arenaName = a; kit = k; ranked = r; server = s; snap = sn;
         }
-
-        public UUID opponentOf(UUID player) {
-            return player.equals(p1) ? p2 : p1;
-        }
+        public UUID opponentOf(UUID u) { return u.equals(p1) ? p2 : p1; }
     }
 
     private static final Map<UUID, PendingInvite> INVITES = new HashMap<>();
-    private static final Map<UUID, ActiveDuel> ACTIVE_DUELS = new HashMap<>();
+    private static final Map<UUID, ActiveDuel> ACTIVE = new HashMap<>();
     private static final Map<String, UUID> QUEUES = new HashMap<>();
     private static MinecraftServer lastServer;
 
-    public static MinecraftServer getServer() {
-        return lastServer;
-    }
-
-    public static boolean isInDuel(UUID uuid) {
-        return ACTIVE_DUELS.containsKey(uuid);
-    }
+    public static MinecraftServer getServer() { return lastServer; }
+    public static boolean isInDuel(UUID u) { return ACTIVE.containsKey(u); }
 
     public static void sendInvite(ServerPlayer from, ServerPlayer to, String kit, boolean ranked) {
         lastServer = from.level().getServer();
-        if (from.getUUID().equals(to.getUUID())) {
-            from.sendSystemMessage(Component.literal("You cannot duel yourself."));
-            return;
-        }
-        if (isInDuel(from.getUUID()) || isInDuel(to.getUUID())) {
-            from.sendSystemMessage(Component.literal("One of you is already in a duel."));
-            return;
+        if (from.getUUID().equals(to.getUUID()) || isInDuel(from.getUUID()) || isInDuel(to.getUUID())) {
+            from.sendSystemMessage(Component.literal("Cannot send duel invite right now.")); return;
         }
         INVITES.put(to.getUUID(), new PendingInvite(from.getUUID(), kit, ranked, System.currentTimeMillis() + 60_000));
-        from.sendSystemMessage(Component.literal("Duel request sent to " + to.getName().getString() + " (Kit: " + kit + ")."));
-        to.sendSystemMessage(Component.literal(from.getName().getString() + " challenged you to a duel with kit " + kit + "! Type /duel accept to fight."));
+        from.sendSystemMessage(Component.literal("Duel request sent to " + to.getName().getString() + " (" + kit + ")."));
+        to.sendSystemMessage(Component.literal(from.getName().getString() + " challenged you (" + kit + ")! Type /duel accept."));
     }
 
     public static void acceptInvite(ServerPlayer target) {
         lastServer = target.level().getServer();
-        PendingInvite invite = INVITES.remove(target.getUUID());
-        if (invite == null || System.currentTimeMillis() > invite.expiresAt()) {
-            target.sendSystemMessage(Component.literal("You have no active duel invites."));
-            return;
+        PendingInvite inv = INVITES.remove(target.getUUID());
+        if (inv == null || System.currentTimeMillis() > inv.expiresAt()) {
+            target.sendSystemMessage(Component.literal("No active duel invite.")); return;
         }
-        ServerPlayer challenger = target.level().getServer().getPlayerList().getPlayer(invite.challenger());
-        if (challenger == null || isInDuel(challenger.getUUID())) {
-            target.sendSystemMessage(Component.literal("Challenger is no longer available."));
-            return;
-        }
-        startDuel(challenger, target, invite.kit(), invite.ranked());
+        ServerPlayer ch = target.level().getServer().getPlayerList().getPlayer(inv.challenger());
+        if (ch == null || isInDuel(ch.getUUID())) { target.sendSystemMessage(Component.literal("Challenger unavailable.")); return; }
+        startDuel(ch, target, inv.kit(), inv.ranked());
     }
 
-    public static void joinQueue(ServerPlayer player, String kit, boolean ranked) {
-        lastServer = player.level().getServer();
-        if (isInDuel(player.getUUID())) {
-            player.sendSystemMessage(Component.literal("You are already in a duel."));
-            return;
+    public static void joinQueue(ServerPlayer p, String kit, boolean ranked) {
+        lastServer = p.level().getServer();
+        if (isInDuel(p.getUUID())) { p.sendSystemMessage(Component.literal("Already in a duel.")); return; }
+        leaveQueue(p.getUUID());
+        String key = (ranked ? "r:" : "u:") + kit.toLowerCase();
+        UUID wait = QUEUES.remove(key);
+        if (wait != null && !wait.equals(p.getUUID())) {
+            ServerPlayer opp = p.level().getServer().getPlayerList().getPlayer(wait);
+            if (opp != null && !isInDuel(opp.getUUID())) { startDuel(opp, p, kit, ranked); return; }
         }
-        leaveQueue(player.getUUID());
-        String key = (ranked ? "ranked:" : "unranked:") + kit.toLowerCase();
-        UUID waitingId = QUEUES.remove(key);
-
-        if (waitingId != null && !waitingId.equals(player.getUUID())) {
-            ServerPlayer opponent = player.level().getServer().getPlayerList().getPlayer(waitingId);
-            if (opponent != null && !isInDuel(opponent.getUUID())) {
-                startDuel(opponent, player, kit, ranked);
-                return;
-            }
-        }
-        QUEUES.put(key, player.getUUID());
-        player.sendSystemMessage(Component.literal("Joined " + (ranked ? "Ranked" : "Unranked") + " queue for kit " + kit + "..."));
+        QUEUES.put(key, p.getUUID());
+        p.sendSystemMessage(Component.literal("Joined queue for " + kit + "..."));
     }
 
-    public static void leaveQueue(UUID uuid) {
-        QUEUES.values().removeIf(id -> id.equals(uuid));
-    }
+    public static void leaveQueue(UUID u) { QUEUES.values().removeIf(id -> id.equals(u)); }
 
     public static void startDuel(ServerPlayer p1, ServerPlayer p2, String kit, boolean ranked) {
-        MinecraftServer server = p1.level().getServer();
-        lastServer = server;
-        String chosenArena = null;
-        for (var entry : DuelStorage.ARENAS.entrySet()) {
-            boolean inUse = ACTIVE_DUELS.values().stream().anyMatch(d -> d.arenaName.equals(entry.getKey()));
-            if (!inUse && entry.getValue().pos1 != null && entry.getValue().pos2 != null) {
-                chosenArena = entry.getKey();
-                break;
-            }
+        MinecraftServer srv = p1.level().getServer(); lastServer = srv;
+        String chosen = null;
+        for (var e : DuelStorage.ARENAS.entrySet()) {
+            boolean used = ACTIVE.values().stream().anyMatch(d -> d.arenaName.equals(e.getKey()));
+            if (!used && e.getValue().pos1 != null && e.getValue().pos2 != null) { chosen = e.getKey(); break; }
         }
+        if (chosen == null) { p1.sendSystemMessage(Component.literal("No free arenas!")); return; }
 
-        if (chosenArena == null) {
-            p1.sendSystemMessage(Component.literal("No free arenas available! Ask an admin to set one with /duel admin."));
-            p2.sendSystemMessage(Component.literal("No free arenas available!"));
-            return;
-        }
+        DuelStorage.ArenaData arena = DuelStorage.ARENAS.get(chosen);
+        Map<BlockPos, BlockState> snap = capture(srv, arena);
+        DuelStorage.saveInventoryBackup(p1); DuelStorage.saveInventoryBackup(p2);
+        tp(p1, arena.pos1); tp(p2, arena.pos2);
+        prep(p1, kit); prep(p2, kit);
 
-        DuelStorage.ArenaData arena = DuelStorage.ARENAS.get(chosenArena);
-        Map<BlockPos, BlockState> snapshot = captureArenaSnapshot(server, arena);
-
-        DuelStorage.saveInventoryBackup(p1);
-        DuelStorage.saveInventoryBackup(p2);
-
-        teleport(p1, arena.pos1);
-        teleport(p2, arena.pos2);
-
-        prepareFighter(p1, kit);
-        prepareFighter(p2, kit);
-
-        ActiveDuel duel = new ActiveDuel(p1.getUUID(), p2.getUUID(), chosenArena, kit, ranked, server, snapshot);
-        ACTIVE_DUELS.put(p1.getUUID(), duel);
-        ACTIVE_DUELS.put(p2.getUUID(), duel);
-
-        String msg = "DUEL STARTED! " + p1.getName().getString() + " vs " + p2.getName().getString() + " (Kit: " + kit + ")";
-        p1.sendSystemMessage(Component.literal(msg));
-        p2.sendSystemMessage(Component.literal(msg));
+        ActiveDuel d = new ActiveDuel(p1.getUUID(), p2.getUUID(), chosen, kit, ranked, srv, snap);
+        ACTIVE.put(p1.getUUID(), d); ACTIVE.put(p2.getUUID(), d);
+        String msg = "DUEL STARTED: " + p1.getName().getString() + " vs " + p2.getName().getString() + " (" + kit + ")";
+        p1.sendSystemMessage(Component.literal(msg)); p2.sendSystemMessage(Component.literal(msg));
     }
 
     public static void handleDuelLoss(ServerPlayer loser) {
-        ActiveDuel duel = ACTIVE_DUELS.remove(loser.getUUID());
-        if (duel == null) return;
-        UUID winnerId = duel.opponentOf(loser.getUUID());
-        ACTIVE_DUELS.remove(winnerId);
+        ActiveDuel d = ACTIVE.remove(loser.getUUID()); if (d == null) return;
+        UUID winId = d.opponentOf(loser.getUUID()); ACTIVE.remove(winId);
+        ServerPlayer win = d.server.getPlayerList().getPlayer(winId);
+        restorePlayerState(loser); if (win != null) restorePlayerState(win);
+        DuelStorage.ArenaData a = DuelStorage.ARENAS.get(d.arenaName);
+        if (a != null) restoreBlocks(d.server, a, d.snap);
 
-        ServerPlayer winner = duel.server.getPlayerList().getPlayer(winnerId);
-        restorePlayerState(loser);
-        if (winner != null) {
-            restorePlayerState(winner);
+        String eloStr = "";
+        if (d.ranked) {
+            int wE = DuelStorage.getElo(winId), lE = DuelStorage.getElo(loser.getUUID());
+            int delta = Math.max(5, (int) Math.round(32 * (1.0 - (1.0 / (1.0 + Math.pow(10.0, (lE - wE) / 400.0))))));
+            DuelStorage.ELO.put(winId, wE + delta); DuelStorage.ELO.put(loser.getUUID(), Math.max(100, lE - delta));
+            DuelStorage.save(d.server); eloStr = " (+" + delta + " / -" + delta + " Elo)";
         }
-
-        DuelStorage.ArenaData arena = DuelStorage.ARENAS.get(duel.arenaName);
-        if (arena != null) {
-            restoreArenaSnapshot(duel.server, arena, duel.blockSnapshot);
-        }
-
-        String eloSuffix = "";
-        if (duel.ranked) {
-            int wElo = DuelStorage.getElo(winnerId);
-            int lElo = DuelStorage.getElo(loser.getUUID());
-            double expected = 1.0 / (1.0 + Math.pow(10.0, (lElo - wElo) / 400.0));
-            int delta = Math.max(5, (int) Math.round(32 * (1.0 - expected)));
-            DuelStorage.ELO.put(winnerId, wElo + delta);
-            DuelStorage.ELO.put(loser.getUUID(), Math.max(100, lElo - delta));
-            DuelStorage.save(duel.server);
-            eloSuffix = " (+" + delta + " / -" + delta + " Elo)";
-        }
-
-        String winnerName = winner != null ? winner.getName().getString() : "Opponent";
-        duel.server.getPlayerList().broadcastSystemMessage(
-            Component.literal("[Duel] " + winnerName + " defeated " + loser.getName().getString() + eloSuffix),
-            false
-        );
+        String wName = win != null ? win.getName().getString() : "Opponent";
+        d.server.getPlayerList().broadcastSystemMessage(Component.literal("[Duel] " + wName + " defeated " + loser.getName().getString() + eloStr), false);
     }
 
-    public static void restorePlayerState(ServerPlayer player) {
-        player.getInventory().clearContent();
-        player.removeAllEffects();
-        player.setHealth(player.getMaxHealth());
-        player.getFoodData().setFoodLevel(20);
-        player.setRemainingFireTicks(0);
-
-        DuelStorage.SpawnPos returnPos = DuelStorage.restoreInventoryBackup(player);
-        if (returnPos != null) {
-            teleport(player, DuelStorage.LOBBY_SPAWN != null ? DuelStorage.LOBBY_SPAWN : returnPos);
-        } else if (DuelStorage.LOBBY_SPAWN != null) {
-            teleport(player, DuelStorage.LOBBY_SPAWN);
-        }
-        player.containerMenu.broadcastChanges();
+    public static void restorePlayerState(ServerPlayer p) {
+        p.getInventory().clearContent(); p.removeAllEffects();
+        p.setHealth(p.getMaxHealth()); p.getFoodData().setFoodLevel(20); p.setRemainingFireTicks(0);
+        DuelStorage.SpawnPos ret = DuelStorage.restoreInventoryBackup(p);
+        if (ret != null) tp(p, DuelStorage.LOBBY_SPAWN != null ? DuelStorage.LOBBY_SPAWN : ret);
+        else if (DuelStorage.LOBBY_SPAWN != null) tp(p, DuelStorage.LOBBY_SPAWN);
+        p.containerMenu.broadcastChanges();
     }
 
-    private static Map<BlockPos, BlockState> captureArenaSnapshot(MinecraftServer server, DuelStorage.ArenaData arena) {
-        Map<BlockPos, BlockState> snapshot = new HashMap<>();
-        if (arena.bound1 == null || arena.bound2 == null || arena.pos1 == null) return snapshot;
-        ServerLevel level = server.getLevel(arena.pos1.worldKey());
-        if (level == null) return snapshot;
-
-        int minX = Math.min(arena.bound1.x(), arena.bound2.x());
-        int minY = Math.min(arena.bound1.y(), arena.bound2.y());
-        int minZ = Math.min(arena.bound1.z(), arena.bound2.z());
-        int maxX = Math.max(arena.bound1.x(), arena.bound2.x());
-        int maxY = Math.max(arena.bound1.y(), arena.bound2.y());
-        int maxZ = Math.max(arena.bound1.z(), arena.bound2.z());
-
-        for (int x = minX; x <= maxX; x++) {
-            for (int y = minY; y <= maxY; y++) {
-                for (int z = minZ; z <= maxZ; z++) {
-                    BlockPos pos = new BlockPos(x, y, z);
-                    snapshot.put(pos, level.getBlockState(pos));
+    private static Map<BlockPos, BlockState> capture(MinecraftServer srv, DuelStorage.ArenaData a) {
+        Map<BlockPos, BlockState> map = new HashMap<>();
+        if (a.bound1 == null || a.bound2 == null || a.pos1 == null) return map;
+        ServerLevel lvl = srv.getLevel(a.pos1.worldKey()); if (lvl == null) return map;
+        for (int x = Math.min(a.bound1.x(), a.bound2.x()); x <= Math.max(a.bound1.x(), a.bound2.x()); x++)
+            for (int y = Math.min(a.bound1.y(), a.bound2.y()); y <= Math.max(a.bound1.y(), a.bound2.y()); y++)
+                for (int z = Math.min(a.bound1.z(), a.bound2.z()); z <= Math.max(a.bound1.z(), a.bound2.z()); z++) {
+                    BlockPos bp = new BlockPos(x, y, z); map.put(bp, lvl.getBlockState(bp));
                 }
-            }
-        }
-        return snapshot;
+        return map;
     }
-private static void restoreArenaSnapshot(MinecraftServer server, DuelStorage.ArenaData arena, Map<BlockPos, BlockState> snapshot) {
-if (arena.bound1 == null || arena.bound2 == null || arena.pos1 == null) return;
-ServerLevel level = server.getLevel(arena.pos1.worldKey());
-if (level == null) return;
-for (var entry : snapshot.entrySet()) {
-if (!level.getBlockState(entry.getKey()).equals(entry.getValue())) {
-level.setBlock(entry.getKey(), entry.getValue(), Block.UPDATE_CLIENTS | Block.UPDATE_KNOWN_SHAPE);
-}
-}
-AABB box = new AABB(
-Math.min(arena.bound1.x(), arena.bound2.x()) - 1,
-Math.min(arena.bound1.y(), arena.bound2.y()) - 1,
-Math.min(arena.bound1.z(), arena.bound2.z()) - 1,
-Math.max(arena.bound1.x(), arena.bound2.x()) + 2,
-Math.max(arena.bound1.y(), arena.bound2.y()) + 2,
-Math.max(arena.bound1.z(), arena.bound2.z()) + 2
-);
-for (Entity entity : level.getEntities((Entity) null, box, e -> e instanceof ItemEntity || e instanceof EndCrystal || e instanceof Projectile)) {
-entity.discard();
-}
-}
-private static void prepareFighter(ServerPlayer player, String kit) {
-player.setGameMode(GameType.SURVIVAL);
-player.removeAllEffects();
-player.setHealth(player.getMaxHealth());
-player.getFoodData().setFoodLevel(20);
-player.setRemainingFireTicks(0);
-DuelStorage.loadKit(kit, player);
-}
-private static void teleport(ServerPlayer player, DuelStorage.SpawnPos pos) {
-ServerLevel level = player.level().getServer().getLevel(pos.worldKey());
-if (level != null) {
-player.teleportTo(level, pos.x(), pos.y(), pos.z(), Set.of(), pos.yaw(), pos.pitch(), false);
-}
-}
-}
 
-### Step 2: Drag & Drop Both Files Into GitHub
-1. On GitHub, click into **`src/main/java/deulmod/potato`** (so you see the list of `.java` files).
-2. Click **Add file** -> **Upload files**.
-3. Drag both **`DuelStorage.java`** and **`DuelManager.java`** from your Desktop into the upload box and click **Commit changes**—GitHub will overwrite the old versions cleanly.
-4. Click the **Actions** tab to watch it build!
+    private static void restoreBlocks(MinecraftServer srv, DuelStorage.ArenaData a, Map<BlockPos, BlockState> map) {
+        if (a.bound1 == null || a.bound2 == null || a.pos1 == null) return;
+        ServerLevel lvl = srv.getLevel(a.pos1.worldKey()); if (lvl == null) return;
+        map.forEach((bp, st) -> { if (!lvl.getBlockState(bp).equals(st)) lvl.setBlock(bp, st, Block.UPDATE_CLIENTS | Block.UPDATE_KNOWN_SHAPE); });
+        AABB box = new AABB(Math.min(a.bound1.x(), a.bound2.x()) - 1, Math.min(a.bound1.y(), a.bound2.y()) - 1, Math.min(a.bound1.z(), a.bound2.z()) - 1,
+            Math.max(a.bound1.x(), a.bound2.x()) + 2, Math.max(a.bound1.y(), a.bound2.y()) + 2, Math.max(a.bound1.z(), a.bound2.z()) + 2);
+        for (Entity e : lvl.getEntities((Entity) null, box, ent -> ent instanceof ItemEntity || ent instanceof EndCrystal || ent instanceof Projectile)) e.discard();
+    }
 
-<FollowUp>
-Once you upload those two files and check the **Actions** tab, let me know if it finishes with a **green checkmark** or paste any **compile error lines** if anything fails!
-</FollowUp>
+    private static void prep(ServerPlayer p, String kit) {
+        p.setGameMode(GameType.SURVIVAL); p.removeAllEffects();
+        p.setHealth(p.getMaxHealth()); p.getFoodData().setFoodLevel(20); p.setRemainingFireTicks(0);
+        DuelStorage.loadKit(kit, p);
+    }
+
+    private static void tp(ServerPlayer p, DuelStorage.SpawnPos pos) {
+        ServerLevel lvl = p.level().getServer().getLevel(pos.worldKey());
+        if (lvl != null) p.teleportTo(lvl, pos.x(), pos.y(), pos.z(), Set.of(), pos.yaw(), pos.pitch(), false);
+    }
+}
